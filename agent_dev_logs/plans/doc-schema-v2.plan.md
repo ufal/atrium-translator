@@ -1,5 +1,6 @@
 # Strategy — [atrium-project#84](https://github.com/ufal/atrium-project/issues/84) (doc-schema-v2): the translator's metadata-en job
 
+> _**Refreshed 2026-11-28**: Status — 11-28 (merged and released as `v2.0.0-beta`; the hub's lanes, the chain sample at the tags and `doc-schema-v2` next)._
 > _**Refreshed 2026-11-27 (evening)**: Status — 11-27 (evening) (ARÚP's answers on atrium-project#84, comment 7; the PR adjusted)._
 > _**Refreshed 2026-11-27**: Status — 11-27 (the non-A options of atrium-project#84 prepared, not pushed)._
 > _**Refreshed 2026-11-25**: Status — 11-25 (the v2.0.0-beta release prep)._
@@ -19,18 +20,20 @@
 > This file is this repository's slice only; the repository has no open issue. Its 11-11 version
 > (written before the issue existed) is superseded; the section "2026-11-12" is the current reading._
 
-**Status (2026-11-27, evening)**: 🟡 **ARÚP answered atrium-project#84 (comment 7). #67 is adjusted: `config` keeps the run's settings only; the vocabulary and a local XSD are input entries by name and SHA-512, beside the records (`metadata` in, `metadata-en` out) (decisions 1, 2); `vocabulary_sha512` leaves `config`; the command line names each `_log.csv` it writes as an output entry, the service none. The LINDAT sample is regenerated; the EuroLLM one is for the cluster. See the DEVLOG entry of 11-27 (evening).**
+**Status (2026-11-28)**: 🟢 **Released as `v2.0.0-beta` (`a2559aa`, 11-28): #67 squash-merged (`2a46b04`, atrium-project#84's decisions 1, 2) after the re-pin to the hub's `ff0a8ea` (`v1`), with both AMČR replace folders from the cluster (runner `7f01d78`, the tag's code); the release run is green and the images are certified. Next, in the hub: both E2E lanes on the `2.0.0-beta` images, and `doc-schema-v2`'s tag (motyc is asked on atrium-project#84). #61 was closed on 11-25. See the DEVLOG entry of 11-28.**
 
-**Status (2026-11-27)**: 🟡 **The non-A options of atrium-project#84 prepared (not pushed; ARÚP has not answered): the paradata `config` names the input, output, vocabulary and a local XSD, never paths (decision 1), and fingerprints the vocabulary by `vocabulary_sha512` (decision 2), on the command line and the service; `/info` keeps its SHA-256. One PR, after the hub's. See the DEVLOG entry of 11-27.**
+**Status (2026-11-27, evening)**: 🟡 **ARÚP answered atrium-project#84 (comment 7). #67 is adjusted: `config` keeps the run's settings only; the vocabulary and a local XSD are input entries by name and SHA-512, beside the records (`metadata` in, `metadata-en` out) (decisions 1, 2); `vocabulary_sha512` leaves `config`; the command line names each `_log.csv` it writes as an output entry, the service none. The LINDAT sample is regenerated; the EuroLLM one is for the cluster. See the DEVLOG entry of 11-27 (evening).** _(superseded 11-28: merged and released)_
 
-**Status (2026-11-22)**: 🟡 **As on 11-19, now pinned to `fbffe25` since atrium-project#79's merge (11-22, #65 `a064ac4`); `test` is one commit past `master`. The command line refuses a metadata run with a missing or empty field list (exit 1), as the service does (422 `missing_xpaths`). `lindat-daily.yml` and `scheduled-smoke.yml` run by dispatch only on `test`; on `master` until the release merge (atrium-project#77).**
+**Status (2026-11-27)**: 🟡 **The non-A options of atrium-project#84 prepared (not pushed; ARÚP has not answered): the paradata `config` names the input, output, vocabulary and a local XSD, never paths (decision 1), and fingerprints the vocabulary by `vocabulary_sha512` (decision 2), on the command line and the service; `/info` keeps its SHA-256. One PR, after the hub's. See the DEVLOG entry of 11-27.** _(superseded 11-27 evening: ARÚP answered)_
 
-**Status (2026-11-25)**: 🟢 **v2.0.0-beta release prep in #66 (`v2-beta-prep` → `test`), CI green; the ct2 EuroLLM path fixed for short fields, both AMČR replace folders this version's (checked 11-25). Tag 26 November after the merge.**
+**Status (2026-11-22)**: 🟡 **As on 11-19, now pinned to `fbffe25` since atrium-project#79's merge (11-22, #65 `a064ac4`); `test` is one commit past `master`. The command line refuses a metadata run with a missing or empty field list (exit 1), as the service does (422 `missing_xpaths`). `lindat-daily.yml` and `scheduled-smoke.yml` run by dispatch only on `test`; on `master` until the release merge (atrium-project#77).** _(superseded 11-25: the release prep)_
+
+**Status (2026-11-25)**: 🟢 **v2.0.0-beta release prep in #66 (`v2-beta-prep` → `test`), CI green; the ct2 EuroLLM path fixed for short fields, both AMČR replace folders this version's (checked 11-25). Tag 26 November after the merge.** _(superseded 11-28: tagged `v2.0.0-beta` on 11-28, after ARÚP's answers)_
 
 **Status (2026-11-19)**: 🟡 **This repository's part is on `test` (#60, #62, #63), pinned to `02cbd01`; `master` =
 `test` (`3b966c5`). Open on AMČR's side: aiscr-webamcr#3570 has no XPath list yet, and its acceptance criterion 3
 still asks for a "translation licence" (D2, D34): a question for the meeting. The release (`v2.0.0-beta`) goes with
-the batch (atrium-project#77).**
+the batch (atrium-project#77).** _(superseded 11-25: the release prep)_
 
 **Status (2026-11-14, afternoon)**: 🟡 **The hub's PR is merged and this repository is pinned to it: drift is green.
 Round 6 completes this repository's part where no answer is pending; see "Status — round 6". The release (v2.0.0-beta)

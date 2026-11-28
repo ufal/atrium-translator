@@ -1,13 +1,14 @@
 # 📓 atrium-translator — agent_dev_logs/DEVLOG.md (timeline index)
-> _XML in-place translation (AMČR metadata records, ALTO). Open issue: #61 (2026-11-16; done; closing is motyc's). `test` is one
-> commit past `master` since #65 (11-22). Closed: #46 2026-10-25, #4 2026-10-19, #52 2026-10-13 (the pairs of #4 and #52 removed 2026-11-19; #46's stays,
+> _XML in-place translation (AMČR metadata records, ALTO). No open issue (11-28). Closed: #61 2026-11-25 (K4TEL; its export removed with the close,
+> `9104bd5`; the digest and plan kept), #46 2026-10-25, #4 2026-10-19, #52 2026-10-13 (the pairs of #4 and #52 removed 2026-11-19; #46's stays,
 > cited by `utils.py` and a test); Dependabot's #54 closed 2026-10-21. **Starting set of the pilot phase: v1.7.5-beta** (`17e2832`, 2026-11-04;
 > immutable, with `images.json`; atrium-project#77); v1.7.3-beta and v1.7.4-beta were tagged, not released.
-> Since: **v1.7.8-beta** (11-06, the Galaxy entry point); v1.7.6-beta and v1.7.7-beta were tagged, not released. `test` (=
-> `master`, `3b966c5`) is 18 commits past v1.7.8-beta and declares the unreleased v2.0.0-beta. Hub workflows pinned to
-> `02cbd01` (`v1`). Latest entry: 2026-11-25 (v2.0.0-beta release prep). Twelve-factor detail lives in the hub:
+> Since: **v1.7.8-beta** (11-06, the Galaxy entry point); v1.7.6-beta and v1.7.7-beta were tagged, not
+> released · **v2.0.0-beta** (2026-11-28, `a2559aa`: atrium-project#84's decisions 1 and 2; immutable, with
+> `images.json`). `test` = `master` = the tag. Hub workflows pinned to `ff0a8ea` (`v1`). Latest entry:
+> 2026-11-28 (v2.0.0-beta released). Twelve-factor detail lives in the hub:
 > `ufal/atrium-project/agent_dev_logs/{digests,plans}/53.*`._
-> _Per-issue detail: `digests/{46,61}.digest.md` · `plans/{46,61}.plan.md` · `issues/` exports (source of truth). Cross-repo/hub
+> _Per-issue detail: `digests/{46,61}.digest.md` · `plans/{46,61}.plan.md` · `issues/` exports (source of truth; none while no issue is open). Cross-repo/hub
 > history lives in `ufal/atrium-project/agent_dev_logs/DEVLOG.md` (deduplicated out of this file)._
 
 ## 2026-06-20
@@ -1138,3 +1139,23 @@ Documentation only; no code, test or configuration change.
   15/15 valid against AMČR's XSD); the EuroLLM one is for the cluster.
 * **Verified:** 1190 passed, 4 skipped (Python 3.11).
 * Not pushed.
+
+## 2026-11-28 — atrium-project#84: merged, v2.0.0-beta released
+
+* **Merged:** #66 (release prep, `b31ad49`, 11-25) and #67 (`2a46b04`, 11-28: ARÚP's answers, decisions 1, 2), squash.
+  Before the merge #67 was re-pinned to the hub's `ff0a8ea` (`v1`, atrium-project#95's merge; 10 references) and got
+  its samples.
+* **Released:** `v2.0.0-beta` on `a2559aa` (#67 plus `CITATION.cff` `date-released: 2026-11-28`), published 11:49 UTC,
+  immutable, "Record Schema 2.0 update of `atrium_document`", the curated notes above the generated part. Release run
+  46141127255 green: tests, smoke, build and push with Trivy, the CVE gate and the promotion to the scanned digest,
+  the OpenAPI checks, the assets (`images.json`, `openapi.json`, `atrium-translator-release.zip`). `master` = `test` =
+  the tag; `CITATION.cff`, `service/openapi.json` and `para_config.txt` say 2.0.0-beta.
+* **Samples:** both AMČR replace folders made again on the cluster: `ct2_translated_files/xml` (EuroLLM-1.7B) and
+  `in-place_translated_files/xml` (LINDAT); runner `7f01d78`, #67's head before the sample commit, whose code is the
+  tag's.
+* **#61:** closed 2026-11-25 17:46 UTC by K4TEL, after #66 merged, with the check before the tags
+  ([comment](https://github.com/ufal/atrium-translator/issues/61#issuecomment-7169971943)); its export was removed
+  with the close (`9104bd5`), the digest and plan are kept. No open issue.
+* **Not yet, in the hub:** both E2E lanes on the `2.0.0-beta` images; `doc-schema-v2`'s tag, asked of motyc on
+  atrium-project#84.
+* Logs only; not pushed.
