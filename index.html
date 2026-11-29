@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>XML documents translated in place, ALTO pages and AMČR metadata — ATRIUM</title>
-<meta name="description" content="In-place translation of XML (ALTO/AMCR) files into English, preserving every tag, namespace and coordinate.">
+<title>AMČR metadata records translated into English in place — ATRIUM</title>
+<meta name="description" content="Translates the fields of an AMČR metadata record that AMČR lists with each job into English, keeping every tag and namespace; ALTO pages for research only.">
 <link rel="stylesheet" href="assets/style.css">
 <link rel="canonical" href="https://ufal.github.io/atrium-translator/">
 </head>
@@ -18,12 +18,13 @@
   </div>
 
   <main class="card">
-    <h1>XML documents translated in place, ALTO pages and AMČR metadata</h1>
-    <p class="sub">in-place translation of ALTO / AMCR XML</p>
-    <p class="tagline">In-place translation of XML (ALTO/AMCR) files into English, preserving every tag, namespace and coordinate.</p>
-    <p class="role">Protected translation. A terminal branch — its output is recorded, not consumed.</p>
+    <h1>AMČR metadata records translated into English in place</h1>
+    <p class="sub">metadata → metadata-en, in place</p>
+    <p class="tagline">Translates the fields of an AMČR metadata record that AMČR lists with each job into English, keeping every tag and namespace; ALTO pages for research only.</p>
+    <p class="role">A record-level job. Turns an archived record&#x27;s metadata into English; ALTO for research.</p>
 
     <ul class="chips">
+      <li><a class="chip" href="https://github.com/ufal/atrium-translator/releases/tag/v2.0.0-beta" rel="noopener"><span class="k">release</span><span class="v">v2.0.0-beta</span></a></li>
       <li><a class="chip" href="https://www.python.org/downloads/" rel="noopener"><span class="k">python</span><span class="v">3.11</span></a></li>
       <li><a class="chip" href="https://lindat.mff.cuni.cz/services/translation/" rel="noopener"><span class="k">API</span><span class="v">LINDAT Translation</span></a></li>
       <li><a class="chip" href="https://lindat.mff.cuni.cz/services/udpipe/" rel="noopener"><span class="k">API</span><span class="v">UDPipe 2</span></a></li>
@@ -34,36 +35,36 @@
     </ul>
 
     <div class="actions">
-      <a class="btn btn-primary" href="https://ufal.github.io/atrium-project/workflows/translator/">Documentation &rarr;</a>
+      <a class="btn btn-primary" href="https://github.com/ufal/atrium-translator/blob/master/README.md#documentation">Documentation &rarr;</a>
       <a class="btn" href="https://github.com/ufal/atrium-translator">Source on GitHub</a>
-      <a class="btn" href="https://ufal.github.io/atrium-project/">ATRIUM docs home</a>
+      <a class="btn" href="https://ufal.github.io/atrium-project/workflows/translator/">In the ATRIUM workflow</a>
     </div>
 
     <div class="pipeline">
-      <h2>Where this sits in the pipeline</h2>
+      <h2>Where this sits in the AMČR pilot</h2>
       <ul class="stages">
-      <li><a href="https://ufal.github.io/atrium-page-classification/">page-classification</a></li>
+      <li><a href="https://ufal.github.io/atrium-digital-convert/">digital-convert</a></li>
+      <li class="arrow">&rarr;</li>
+      <li><span class="ext" title="ARÚP&#39;s ATR (aiscr-atr), on the pages that need it">ATR</span><span class="par">&#8214;</span><a href="https://ufal.github.io/atrium-page-classification/">page-classification</a></li>
       <li class="arrow">&rarr;</li>
       <li><a href="https://ufal.github.io/atrium-ocr-postprocess/">ocr-postprocess</a></li>
-      <li class="arrow">&rarr;</li>
-      <li><span class="here">translator</span></li>
       <li class="arrow">&rarr;</li>
       <li><a href="https://ufal.github.io/atrium-nlp-enrich/">nlp-enrich</a></li>
       <li class="arrow">&rarr;</li>
       <li><a href="https://ufal.github.io/atrium-keyword-extract/">keyword-extract</a></li>
-      <li class="arrow">&rarr;</li>
-      <li><a href="https://ufal.github.io/atrium-digital-convert/">digital-convert</a></li>
       </ul>
+      <p class="apart">Apart from the chain, when AMČR archives a record: <span class="here">translator</span></p>
     </div>
   </main>
 
   <footer>
-    <p>This page is a published stub. The documentation itself lives in the
-       <a href="https://ufal.github.io/atrium-project/workflows/translator/">ATRIUM hub site</a>; the code lives on the
-       <a href="https://github.com/ufal/atrium-translator/tree/master"><code>master</code></a> branch.</p>
+    <p>This page is a published stub. The documentation lives in the repository,
+       <a href="https://github.com/ufal/atrium-translator/blob/master/README.md#documentation"><code>README.md</code> and <code>docs/</code></a>, on the
+       <a href="https://github.com/ufal/atrium-translator/tree/master"><code>master</code></a> branch; the
+       <a href="https://ufal.github.io/atrium-project/">ATRIUM hub site</a> shows how the tools work together.</p>
     <p>Developed by <a href="https://ufal.mff.cuni.cz">UFAL</a>, Charles University &middot;
        funded by <a href="https://atrium-research.eu/">ATRIUM</a> &middot;
-       MIT licensed &middot; generated 2026-10-25</p>
+       MIT licensed &middot; generated 2026-11-29</p>
   </footer>
 
 </div>
