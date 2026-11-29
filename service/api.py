@@ -49,6 +49,7 @@ from main import (
     run_input_files,
     run_outcome_config,
     translated_filename,
+    xsd_error_text,
 )
 from processors.backend import get_backend
 from processors.identifier import LanguageIdentifier
@@ -65,7 +66,6 @@ from utils import (
     XML_KIND_ALTO,
     load_xsd,
     normalize_output_mode,
-    validate_xml_with_xsd,
     xml_kind,
 )
 
@@ -854,6 +854,7 @@ async def translate_document(
             alto=is_alto,
             fast_align=fast_align,
             xsd=xsd_info.get("file") if xsd_schema is not None else None,
+            xsd_strict=bool(xsd_strict) if xsd_schema is not None else False,
             document_json=doc_json_path,
             document_json_out=doc_json_out_path,
             backend=backend_name,
@@ -882,15 +883,13 @@ async def translate_document(
             xsd_strict=bool(xsd_strict) if xsd_schema is not None else False,
             fast_align=fast_align,
         )
-        if detected_kind:
-            para_config["detected_kind"] = {canonical_doc_id(input_path): detected_kind}
 
         # The call's paradata (paradata 3.0, atrium-project#84). paradata_dir=None: a service
         # writes no paradata file; the run goes back as the response's `paradata`. config_dir:
         # para_config.txt sits at the repo root, found from here rather than from whatever the
         # working directory happens to be.
         with ParadataLogger(
-            program="translator-api",
+            program="translator",
             config=para_config,
             paradata_dir=None,
             output_types=["xml", "csv", "json"],
@@ -906,6 +905,9 @@ async def translate_document(
             if not is_alto:
                 # The field list shaped the translation (D34): a parameter, never field text.
                 logger.set_parameter("xpaths", xpaths_list)
+            if detected_kind:
+                # Which mode the root element chose, a parameter as on the command line.
+                logger.set_parameter("detected_kind", {canonical_doc_id(input_path): detected_kind})
             # Off the event loop (issue #55): process_single_file() chunks the document
             # and issues one RETRIED, blocking HTTP call to LINDAT per chunk — a single
             # request can legitimately run for minutes. Called inline in an `async def`
@@ -913,6 +915,7 @@ async def translate_document(
             # handler (an event-loop callback) could not run at all and
             # --timeout-graceful-shutdown had nothing to measure.
             xsd_verdicts: Dict[str, Any] = {}
+            strict_errors: Dict[str, str] = {}
             success, protected = await asyncio.to_thread(
                 process_single_file,
                 file_path=input_path,
@@ -924,6 +927,7 @@ async def translate_document(
                 _logger=logger,
                 xsd_schema=xsd_schema,
                 xsd_verdicts=xsd_verdicts,
+                xsd_errors=strict_errors,
             )
 
             # API-path paradata component logging (the same helper as main.py, M1);
@@ -952,23 +956,26 @@ async def translate_document(
         # on their own, since a bare XML answer carries no paradata.
         limit_notes = LimitNotes(logger.limits_applied)
 
+        # A strict XSD failure: process_single_file kept nothing (the command line's rule, D13),
+        # and the call answers 422 with the validator's messages.
+        if strict_errors:
+            raise AtriumHTTPError(
+                422,
+                f"The translation does not validate against {xsd_info.get('file')}: "
+                f"{next(iter(strict_errors.values()))}",
+                reason=None,
+                cause="xsd_validation_failed",
+            )
         if not success:
             raise HTTPException(status_code=500, detail="Translation processing failed.")
 
-        # The XSD verdict, as the command line reports it (--xsd, --xsd-strict).
+        # The XSD verdict, as the command line reports it (--xsd).
         xsd_valid = None
         xsd_errors = None
         if xsd_schema is not None and xsd_verdicts:
             xsd_valid = bool(next(iter(xsd_verdicts.values()))[1])
             if not xsd_valid:
                 xsd_errors = _xsd_errors(output_path, xsd_schema)
-                if xsd_strict:
-                    raise AtriumHTTPError(
-                        422,
-                        f"The translation does not validate against {xsd_info.get('file')}: {xsd_errors}",
-                        reason=None,
-                        cause="xsd_validation_failed",
-                    )
 
         # C1: read into memory while the TemporaryDirectory is still open.
         # FileResponse streams lazily *after* the context exits, so the tmpdir
@@ -1075,15 +1082,8 @@ async def translate_document(
 
 
 def _xsd_errors(output_path: Path, schema) -> str:
-    """The validator's messages for a translated file, as ``utils.validate_xml_with_xsd`` gives them."""
-    from lxml import etree
-
-    try:
-        tree = etree.parse(str(output_path), etree.XMLParser(resolve_entities=False, no_network=True))
-    except Exception as exc:  # the translation was written by this service; unreadable is a defect
-        return f"the translated file cannot be read back: {exc}"
-    _, errors = validate_xml_with_xsd(tree, schema)
-    return errors
+    """The validator's messages for a translated file (main.xsd_error_text, shared with the command line)."""
+    return xsd_error_text(output_path, schema)
 
 
 def _record_schema_error(record_bytes: bytes) -> Optional[str]:

@@ -1,4 +1,4 @@
-# ATRIUM translator: XML documents translated in place, AMČR metadata records and ALTO pages
+# ATRIUM translator: AMČR metadata records translated into English in place
 
 The translator translates the text inside an XML document and writes it back into the same document: every tag,
 namespace and attribute stays. In the AMČR pilot it turns the free-text fields of an AMČR metadata record into

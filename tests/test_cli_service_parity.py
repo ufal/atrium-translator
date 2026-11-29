@@ -168,7 +168,8 @@ def test_the_same_input_gives_the_same_xml_log_and_record(stub, monkeypatch, tmp
     cli_paradata = json.loads(next((out / "paradata").glob("*.json")).read_text(encoding="utf-8"))
     assert not list(out.glob("*.document.json")), "no record without one sent (record schema 2.0)"
 
-    answer = _service(name, body)
+    # The command line's --xpaths names the metadata mode; the service's is_alto=false does.
+    answer = _service(name, body, **({"is_alto": False} if cli_flags else {}))
     assert answer["filename"] == translated_filename(name, "en")
     assert _canonical(answer["content"].encode("utf-8")) == _canonical(cli_xml)
     assert answer["log_filename"] == next(out.glob("*_log.csv")).name
@@ -176,6 +177,32 @@ def test_the_same_input_gives_the_same_xml_log_and_record(stub, monkeypatch, tmp
     assert "document_json" not in answer
     assert _translations(answer["paradata"]["paradataRecord"]) == _translations(cli_paradata)
     assert "EN" in answer["content"]
+    _assert_same_paradata(cli_paradata, answer["paradata"]["paradataRecord"])
+
+
+#: `config` keys that differ by entry point, by design: the command line's `formats` is the file
+#: pattern it scans a folder with; the service takes one upload of any XML.
+_ENTRY_POINT_KEYS = {"formats"}
+
+
+def _distributions(entries: list) -> list:
+    """The stored distributions a run read or wrote, by name and SHA-512 (the files of a batch run
+    that are not distributions, `stored: false`, are the command line's own)."""
+    return sorted((e["name"], e.get("sha512")) for e in entries if e.get("stored", True))
+
+
+def _assert_same_paradata(cli: dict, service: dict) -> None:
+    """One run, two entry points: the same program, settings, parameters, distributions and components
+    (atrium-project#84; paradata 3.0)."""
+    assert cli["program"] == service["program"] == "translator"
+    assert cli["action_status"] == service["action_status"] == "completed"
+    strip = lambda cfg: {k: v for k, v in cfg.items() if k not in _ENTRY_POINT_KEYS}  # noqa: E731
+    assert strip(cli["config"]) == strip(service["config"])
+    assert cli["parameters"] == service["parameters"]
+    assert _distributions(cli["inputs"]) == _distributions(service["inputs"])
+    assert [n for n, _ in _distributions(cli["outputs"])] == [n for n, _ in _distributions(service["outputs"])]
+    assert sorted(c["name"] for c in cli["components"]) == sorted(c["name"] for c in service["components"])
+    assert cli["limits"] == service["limits"]
 
 
 def test_both_sides_detect_the_kind_from_the_root_element(stub, monkeypatch, tmp_path):

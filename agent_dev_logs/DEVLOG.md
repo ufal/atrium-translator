@@ -6,7 +6,7 @@
 > Since: **v1.7.8-beta** (11-06, the Galaxy entry point); v1.7.6-beta and v1.7.7-beta were tagged, not
 > released · **v2.0.0-beta** (2026-11-28, `a2559aa`: atrium-project#84's decisions 1 and 2; immutable, with
 > `images.json`). `test` = `master` = the tag. Hub workflows pinned to `ff0a8ea` (`v1`). Latest entry:
-> 2026-11-28 (v2.0.0-beta released). Twelve-factor detail lives in the hub:
+> 2026-11-28 (later: the command line and the service aligned on paradata 3.0, not pushed). Twelve-factor detail lives in the hub:
 > `ufal/atrium-project/agent_dev_logs/{digests,plans}/53.*`._
 > _Per-issue detail: `digests/{46,61}.digest.md` · `plans/{46,61}.plan.md` · `issues/` exports (source of truth; none while no issue is open). Cross-repo/hub
 > history lives in `ufal/atrium-project/agent_dev_logs/DEVLOG.md` (deduplicated out of this file)._
@@ -1159,3 +1159,24 @@ Documentation only; no code, test or configuration change.
 * **Not yet, in the hub:** both E2E lanes on the `2.0.0-beta` images; `doc-schema-v2`'s tag, asked of motyc on
   atrium-project#84.
 * Logs only; not pushed.
+
+## 2026-11-28 (later) — atrium-project#84 / #10: one run, two entry points (record 2.0, paradata 3.0)
+
+* **Asked (K4TEL):** after the release, the command line and the service aligned once more on record 2.0 and
+  paradata 3.0; the repositories checked for crucial problems; `agent-skill` aligned with `test`.
+* **Changed (not pushed):** the service's paradata name the program `translator`, as the command line's (it was
+  `translator-api`). `--xsd-strict` on the command line keeps nothing of an invalid translation and fails the
+  document, as the service's 422 (`process_single_file` decides for both; the service reads the validator's
+  messages from `xsd_errors`); the document is listed as skipped. `detected_kind` moved from
+  `config` to `parameters` on both sides. The command line rebuilds its `config` from the warm backend, so both record
+  the backend's own settings. README title leads with the metadata records.
+* **Tests:** `test_cli_service_parity.py` compares the two runs' paradata (program, status, `config` but the
+  entry-point key `formats`, `parameters`, distributions, components, limits); the strict-XSD test asserts nothing is
+  written. 1190 passed, 4 skipped; coverage 85.9 % (floor 81).
+* **Left as is:** the run's counters (`vocabulary_protected_terms`, `lindat_degenerate_replies`, `xsd_validation`)
+  stay in `config`, the same on both sides: `statistics` has no place for them without a change to the hub's shared
+  `atrium_paradata.py` (a question for the next meeting). The batch image's `CMD` (ALTO mode) stays: Compose's
+  `translator` service runs it; the docs name it research use.
+* **Delivered (11-29), not pushed:** these changes as `v2-beta-post` → `test` (atrium-project#84); the skill branch
+  derived from that tree as `agent-skill-v2-beta` → `agent-skill` (the hub's drift check aligned, its `skill-validate`
+  steps replayed); the `gh-pages` card regenerated for v2.0.0-beta.

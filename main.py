@@ -50,6 +50,7 @@ from utils import (
     normalize_output_mode,
     process_alto_xml,
     process_metadata_xml,
+    validate_xml_with_xsd,
     xml_kind,
 )
 
@@ -191,10 +192,14 @@ def degenerate_replies(translator) -> int | None:
     return count if isinstance(count, int) and not isinstance(count, bool) else None
 
 
-def _build_paradata_config(args, config: configparser.ConfigParser) -> dict:
+def _build_paradata_config(args, config: configparser.ConfigParser, translator=None, allowed_languages=None) -> dict:
     """The command line's run parameters, through the builder the service uses (``build_run_config``):
-    settings only; the files it reads are input entries (``run_input_files``)."""
+    settings only; the files it reads are input entries (``run_input_files``). With the live
+    *translator*, what its backend reports (``describe()``, the LINDAT host) and the languages it
+    accepts, as the service records them once its backend is warm."""
     return build_run_config(
+        translator=translator,
+        allowed_languages=allowed_languages,
         backend_name=str(getattr(args, "backend", "") or "lindat"),
         source_lang=args.source_lang,
         target_lang=args.target_lang,
@@ -625,6 +630,7 @@ def process_single_file(
     lang_policy: SourceLanguagePolicy | None = None,
     xsd_verdicts: dict | None = None,
     name_log: bool = False,
+    xsd_errors: dict | None = None,
 ) -> tuple[bool, int]:
     """
     Process a single XML file (ALTO or metadata).
@@ -639,6 +645,10 @@ def process_single_file(
     *lang_policy* is the source-language policy for ``--source_lang auto``
     (built once in ``main()``); ``None`` lets ``utils`` build it from the
     environment and the backend.
+
+    *xsd_errors* (when given) receives ``{file name: the validator's messages}`` for a record that
+    fails a strict XSD check: the translation itself is not kept (D13), so the service reads its 422
+    detail from here.
 
     *name_log*: the command line names the ``_log.csv`` it wrote as an output entry, by file name
     and SHA-512 (atrium-project#84 decision 1). The service does not: its record is
@@ -753,9 +763,17 @@ def process_single_file(
                     output_mode=getattr(args, "output_mode", DEFAULT_OUTPUT_MODE),
                     lang_policy=lang_policy,
                 )
-                xml_written = True
                 if xsd_verdicts is not None and xsd_valid is not None:
                     xsd_verdicts[file_path.name] = (doc_id, bool(xsd_valid))
+                if xsd_valid is False and getattr(args, "xsd_strict", False):
+                    # D13, the same on the command line and in the service: a translation that
+                    # does not validate under --xsd-strict is not a result. Nothing is written or
+                    # named as an output, and the document fails (the service answers 422).
+                    if xsd_errors is not None:
+                        xsd_errors[file_path.name] = xsd_error_text(Path(output_file), xsd_schema)
+                    Path(output_file).unlink(missing_ok=True)
+                    raise XsdStrictError(f"{file_path.name}: the translation does not validate (--xsd-strict)")
+                xml_written = True
                 # The record-level job (contract §6): `metadata` in, `metadata-en` out, each by
                 # SHA-512. The field list is a parameter; no field text enters the paradata.
                 _logger.add_input(METADATA_DISTRIBUTION, path=str(file_path), media_type="application/xml")
@@ -881,6 +899,22 @@ def _choose_mode(file_args, file_path: Path, xpaths_list: list[str], detected_ki
 # vocabulary the ecosystem already publishes for its agent-skill clients
 # (atrium-project docs/agent_skill_strategy.md): 0 ok, 1 usage/input, and a
 # distinct code per outcome a caller would want to branch on.
+class XsdStrictError(Exception):
+    """A translation that does not validate against the XSD under --xsd-strict / xsd_strict."""
+
+
+def xsd_error_text(output_path: Path, schema) -> str:
+    """The validator's messages for a translated file, as ``utils.validate_xml_with_xsd`` gives them."""
+    from lxml import etree
+
+    try:
+        tree = etree.parse(str(output_path), etree.XMLParser(resolve_entities=False, no_network=True))
+    except Exception as exc:  # the translation was written by this run; unreadable is a defect
+        return f"the translated file cannot be read back: {exc}"
+    _, errors = validate_xml_with_xsd(tree, schema)
+    return errors
+
+
 EXIT_OK = 0
 EXIT_USAGE = 1  # bad arguments, missing input path, unloadable XSD
 EXIT_NO_INPUT = 2  # arguments were fine; nothing matched the allowed formats
@@ -1015,15 +1049,18 @@ def main() -> int:
             except TranslationError as exc:
                 print(f"[ERROR] The {args.backend or 'lindat'} backend cannot start: {exc}")
                 return _refused(_logger)
-        # The languages the backend can translate into the target, now that it is up: the run's
-        # paradata named them only as "backend-supported" (build_run_config), the service's lists them.
+        # The backend's settings and the languages it can translate into the target, now that it
+        # is up: the run's paradata named them only as "backend-supported" (build_run_config), the
+        # service's read them off its warm backend. Rebuilt the same way, so both record the same.
         self_cfg = getattr(_logger, "config", None)
         if isinstance(self_cfg, dict):
             self_cfg.update(
-                SourceLanguagePolicy.from_env(
-                    default=args.default_source_lang,
-                    allowed=allowed_source_languages(translator, args.target_lang),
-                ).describe()
+                _build_paradata_config(
+                    args,
+                    config,
+                    translator=translator,
+                    allowed_languages=allowed_source_languages(translator, args.target_lang),
+                )
             )
         identifier = LanguageIdentifier() if args.source_lang == "auto" else None
         # One policy for the whole run: which detections are trusted, and what an
@@ -1215,8 +1252,10 @@ def main() -> int:
                     xsd_strict=bool(args.xsd_strict),
                 )
             )
-            if detected_kinds:
-                self_cfg["detected_kind"] = dict(detected_kinds)
+        if detected_kinds:
+            # Which mode each file's root element chose: it shaped the output, so it is a
+            # parameter, as in the service (`detected_kind`), never a setting in `config`.
+            _logger.set_parameter("detected_kind", dict(detected_kinds))
 
         if xsd_schema is not None and xsd_verdicts:
             invalid = [(name, doc) for name, (doc, ok) in xsd_verdicts.items() if not ok]
