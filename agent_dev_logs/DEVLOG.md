@@ -6,7 +6,7 @@
 > Since: **v1.7.8-beta** (11-06, the Galaxy entry point); v1.7.6-beta and v1.7.7-beta were tagged, not
 > released · **v2.0.0-beta** (2026-11-28, `a2559aa`: atrium-project#84's decisions 1 and 2; immutable, with
 > `images.json`). `test` = `master` = the tag. Hub workflows pinned to `ff0a8ea` (`v1`). Latest entry:
-> 2026-11-28 (later: the command line and the service aligned on paradata 3.0, not pushed). Twelve-factor detail lives in the hub:
+> 2026-11-28 (later: the command line and the service aligned on paradata 3.0; #68). Twelve-factor detail lives in the hub:
 > `ufal/atrium-project/agent_dev_logs/{digests,plans}/53.*`._
 > _Per-issue detail: `digests/{46,61}.digest.md` · `plans/{46,61}.plan.md` · `issues/` exports (source of truth; none while no issue is open). Cross-repo/hub
 > history lives in `ufal/atrium-project/agent_dev_logs/DEVLOG.md` (deduplicated out of this file)._
@@ -1164,7 +1164,7 @@ Documentation only; no code, test or configuration change.
 
 * **Asked (K4TEL):** after the release, the command line and the service aligned once more on record 2.0 and
   paradata 3.0; the repositories checked for crucial problems; `agent-skill` aligned with `test`.
-* **Changed (not pushed):** the service's paradata name the program `translator`, as the command line's (it was
+* **Changed:** the service's paradata name the program `translator`, as the command line's (it was
   `translator-api`). `--xsd-strict` on the command line keeps nothing of an invalid translation and fails the
   document, as the service's 422 (`process_single_file` decides for both; the service reads the validator's
   messages from `xsd_errors`); the document is listed as skipped. `detected_kind` moved from
@@ -1177,6 +1177,6 @@ Documentation only; no code, test or configuration change.
   stay in `config`, the same on both sides: `statistics` has no place for them without a change to the hub's shared
   `atrium_paradata.py` (a question for the next meeting). The batch image's `CMD` (ALTO mode) stays: Compose's
   `translator` service runs it; the docs name it research use.
-* **Delivered (11-29), not pushed:** these changes as `v2-beta-post` → `test` (atrium-project#84); the skill branch
-  derived from that tree as `agent-skill-v2-beta` → `agent-skill` (the hub's drift check aligned, its `skill-validate`
-  steps replayed); the `gh-pages` card regenerated for v2.0.0-beta.
+* **Pushed (11-29):** #68 (`v2-beta-post` → `test`) and #69 (`agent-skill-v2-beta` → `agent-skill`), with the hub's
+  atrium-project#96 (atrium-project#84); #69 got a follow-up commit for the deletions the first one missed. The
+  `gh-pages` card is deployed. CI: checks green on the first commits.
