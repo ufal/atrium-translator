@@ -258,6 +258,7 @@ def _main_run(tmp_path, monkeypatch, *extra, valid):
     monkeypatch.setattr("sys.argv", [*argv, *extra])
     code = main_module.main()
     record = json.loads(next((tmp_path / "out" / "paradata").glob("*_translator.json")).read_text(encoding="utf-8"))
+    _main_run.record = record
     return code, record["config"].get("xsd_validation")
 
 
@@ -286,4 +287,9 @@ def test_xsd_strict_makes_an_invalid_record_a_failed_document(tmp_path, monkeypa
     code, verdict = _main_run(tmp_path, monkeypatch, *extra, valid=False)
     assert code == EXIT_FAILED
     assert verdict["strict"] is True
-    assert (tmp_path / "out" / "C-N1000019_en.xml").exists()  # the XML is still written
+    # D13, as the service's 422: the invalid translation is neither kept nor named as an output,
+    # and the document is listed as skipped (atrium-project#84).
+    assert not (tmp_path / "out" / "C-N1000019_en.xml").exists()
+    record = _main_run.record
+    assert not [o for o in record["outputs"] if o.get("name") == "metadata-en"]
+    assert any("--xsd-strict" in entry["reason"] for entry in record["skipped_files_detail"])

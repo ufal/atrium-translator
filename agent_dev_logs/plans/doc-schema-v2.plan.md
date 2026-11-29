@@ -1,5 +1,6 @@
 # Strategy — [atrium-project#84](https://github.com/ufal/atrium-project/issues/84) (doc-schema-v2): the translator's metadata-en job
 
+> _**Refreshed 2026-11-29**: Status — 11-29 (the command line aligned with the service once more, #68; the skill branch, #69; in review)._
 > _**Refreshed 2026-11-28**: Status — 11-28 (merged and released as `v2.0.0-beta`; the hub's lanes, the chain sample at the tags and `doc-schema-v2` next)._
 > _**Refreshed 2026-11-27 (evening)**: Status — 11-27 (evening) (ARÚP's answers on atrium-project#84, comment 7; the PR adjusted)._
 > _**Refreshed 2026-11-27**: Status — 11-27 (the non-A options of atrium-project#84 prepared, not pushed)._
@@ -20,7 +21,14 @@
 > This file is this repository's slice only; the repository has no open issue. Its 11-11 version
 > (written before the issue existed) is superseded; the section "2026-11-12" is the current reading._
 
-**Status (2026-11-28)**: 🟢 **Released as `v2.0.0-beta` (`a2559aa`, 11-28): #67 squash-merged (`2a46b04`, atrium-project#84's decisions 1, 2) after the re-pin to the hub's `ff0a8ea` (`v1`), with both AMČR replace folders from the cluster (runner `7f01d78`, the tag's code); the release run is green and the images are certified. Next, in the hub: both E2E lanes on the `2.0.0-beta` images, and `doc-schema-v2`'s tag (motyc is asked on atrium-project#84). #61 was closed on 11-25. See the DEVLOG entry of 11-28.**
+**Status (2026-11-29)**: 🟡 **After the release, the command line aligned with the service once more on record 2.0 and
+paradata 3.0 (atrium-project#84, atrium-project#10): one program id (`translator`) on both sides; `--xsd-strict` fails
+the document as the service's 422; `detected_kind` in `parameters`; the command line's `config` from the warm backend.
+In review: #68 (`v2-beta-post` → `test`), then #69 (`agent-skill-v2-beta` → `agent-skill`); the `gh-pages` card
+deployed. No release in this round (a v2.0.1-beta to be proposed after the merges); `doc-schema-v2` waits for motyc on
+#84.**
+
+**Status (2026-11-28)**: 🟢 **Released as `v2.0.0-beta` (`a2559aa`, 11-28): #67 squash-merged (`2a46b04`, atrium-project#84's decisions 1, 2) after the re-pin to the hub's `ff0a8ea` (`v1`), with both AMČR replace folders from the cluster (runner `7f01d78`, the tag's code); the release run is green and the images are certified. Next, in the hub: both E2E lanes on the `2.0.0-beta` images, and `doc-schema-v2`'s tag (motyc is asked on atrium-project#84). #61 was closed on 11-25. See the DEVLOG entry of 11-28.** _(superseded 11-29: the alignment after the release)_
 
 **Status (2026-11-27, evening)**: 🟡 **ARÚP answered atrium-project#84 (comment 7). #67 is adjusted: `config` keeps the run's settings only; the vocabulary and a local XSD are input entries by name and SHA-512, beside the records (`metadata` in, `metadata-en` out) (decisions 1, 2); `vocabulary_sha512` leaves `config`; the command line names each `_log.csv` it writes as an output entry, the service none. The LINDAT sample is regenerated; the EuroLLM one is for the cluster. See the DEVLOG entry of 11-27 (evening).** _(superseded 11-28: merged and released)_
 
