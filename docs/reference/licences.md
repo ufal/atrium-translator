@@ -1,0 +1,110 @@
+# Licences of the components a run uses
+
+For anyone who publishes or reuses the translator's output, or chooses a backend with licences in mind. It answers
+which components a run uses, and what licence or terms each comes under.
+
+On this page: [What a run records](#what-a-run-records) · [The components](#the-components) ·
+[A default run](#a-default-run) · [A run with only permissive components](#a-run-with-only-permissive-components) ·
+[The candidate backends](#the-candidate-backends)
+
+## What a run records
+
+The code is MIT ([LICENSE](../../LICENSE)). Each run records the components it used, the models, data and web
+services, each with its own licence or, for a web service, the terms of use it is offered under. The list is the
+paradata's `components` ([paradata.md](paradata.md)); nothing about licences is written into a document record.
+
+**None of these is the licence of the translation.** A licence covers what it is attached to, a program, a model or
+a dataset; a web service such as LINDAT has terms of use, not a licence for its output; and the rights in an output
+depend first on the source document, which no tool knows. They are stated by whoever holds them: for the AMČR pilot,
+AMČR states the rights of the outputs it publishes, and no tool makes an automatic or default licence assertion.
+
+No licence of an output is computed: the rights in an output follow the source document. The hub explains it
+without code: [Licences and paradata](https://ufal.github.io/atrium-project/ecosystem/licences/). Until the terms of
+LINDAT's services are settled ([atrium-project#78](https://github.com/ufal/atrium-project/issues/78)), AMČR does not
+publish outputs made through them: the linguistic layer, the entities, the TEITOK file and the English metadata.
+
+## The components
+
+[para_config.txt](../../para_config.txt) declares each component, its licence and whether it counts in every run
+(`always`) or only when the run uses it (`conditional`). All of the translator's are conditional:
+
+| Component              | Licence or terms                                                                                                                  | Recorded when                                                                        |
+|------------------------|-----------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|
+| `fasttext`             | CC BY-NC 4.0 (the language-identification weights)                                                                                | the source language is detected (`auto`); an explicit `--source_lang` never loads it |
+| `lindat_cubbitt`       | the LINDAT service, under the [LINDAT Terms of Use](https://lindat.mff.cuni.cz/en/terms-of-use); CUBBITT's models CC BY-NC-SA 4.0 | the `lindat` backend is used                                                         |
+| `udpipe2_engine`       | MPL 2.0                                                                                                                           | LINDAT applies a vocabulary: single words are matched by their UDPipe lemma          |
+| `udpipe2_models`       | the LINDAT UDPipe service, under the same terms; its models CC BY-NC-SA 4.0                                                       | as above                                                                             |
+| `amcr_vocab`           | CC0                                                                                                                               | a vocabulary with AMČR terms is applied                                              |
+| `teater_data`          | CC0                                                                                                                               | a vocabulary with TEATER terms is applied                                            |
+| `llm_api`              | "LLM provider ToS": the provider's terms of service                                                                               | `openai_compatible` is used without `LLM_LICENSE_COMPONENT`                          |
+| `qwen3_8`              | Apache-2.0 (Qwen3.8-27B and -FP8, both model cards)                                                                               | `openai_compatible` with `LLM_LICENSE_COMPONENT=qwen3_8`                             |
+| `ctranslate2`          | MIT                                                                                                                               | the `ct2` backend is used                                                            |
+| `eurollm`, `madlad400` | Apache-2.0                                                                                                                        | a `ct2` model of these families                                                      |
+| `nllb200`              | CC BY-NC 4.0, **non-commercial**                                                                                                  | a `ct2` NLLB-200 model                                                               |
+| `opus_mt`              | CC BY 4.0                                                                                                                         | a `ct2` Opus-MT model                                                                |
+
+Notes on the table:
+
+- **The AMČR and TEATER vocabularies are CC0,** as their rights holder AMČR stated on 2026-09-28
+  ([atrium-project#6](https://github.com/ufal/atrium-project/issues/6#issuecomment-5867861653)). They were labelled
+  CC BY-NC 4.0 before, after the OAI-PMH `Identify` response for the whole repository; paradata written before that
+  date says so. Loading the vocabulary therefore adds no restriction. With LINDAT, though, Tag-and-Protect brings
+  UDPipe's CC BY-NC-SA models.
+- **`llm_api` carries an unrecognised licence string on purpose.** The terms of an arbitrary language-model API are
+  the provider's and not a CC or open-source licence, so the run lists them as they are and `para_licenses` warns.
+  That is the safe default for a backend whose provider terms nobody has recorded. For a model the deployment serves itself and whose licence is listed in
+  para_config.txt, set `LLM_LICENSE_COMPONENT` to that component, such as `qwen3_8`.
+- **Each `CT2_MODEL_FAMILY` maps to one model component**, logged by the `ct2` backend with `ctranslate2`; a family
+  without one would be logged as `UNKNOWN`, which is flagged the same way as `llm_api`.
+- **Opus-MT is recorded at the conservative end of its split:** the `opus-mt-tc-big-*` checkpoints are CC BY 4.0, the
+  older ones (such as `opus-mt-cs-en`) Apache-2.0. Both rank as permissive, but CC BY adds an attribution duty.
+- **A one-file run lists the same components as a batch.** The backend's components are recorded before the first
+  document is translated, so a one-file run (one `/translate` call) lists the same as a batch.
+- When records from several tools are merged (`merge_paradata_files()`), the merged record lists the union of the
+  components all of them used.
+
+## A default run
+
+A run with the `lindat` backend lists `lindat_cubbitt`; with a vocabulary also `udpipe2_engine`, `udpipe2_models`,
+`amcr_vocab` and `teater_data`; with `source_lang = auto` (the shipped config.txt) also `fasttext`. CUBBITT's and
+UDPipe's models are CC BY-NC-SA 4.0 and FastText's weights CC BY-NC 4.0: a default run uses non-commercial models.
+AMČR's use of the default backend waits on LINDAT's written permission
+([the backend decision](../decisions/backend-choice.md)).
+
+## A run with only permissive components
+
+A run whose components are all under permissive licences has to be assembled deliberately, and needs both:
+
+1. **A permissively licensed backend.** The recommended one is Qwen3.8-27B, self-hosted, through
+   `--backend openai_compatible` with `LLM_LICENSE_COMPONENT=qwen3_8` (Apache-2.0). A `ct2` model of the EuroLLM or
+   MADLAD-400 (Apache-2.0) or Opus-MT (CC BY 4.0) family qualifies too, **not** NLLB-200, whose weights are CC BY-NC
+   4.0. A hosted API through `openai_compatible` stays `llm_api`, an unrecognised licence, until the provider's actual
+   terms are recorded for it in para_config.txt.
+2. **An explicit `--source_lang`,** so the CC BY-NC FastText model is never loaded and never listed.
+
+The AMČR and TEATER vocabularies may stay: they are CC0. With `ct2` EuroLLM, a vocabulary and an explicit
+`--source_lang`, the run lists `ctranslate2` (MIT), `eurollm` (Apache-2.0) and the two CC0 vocabularies; the
+`components` of its paradata list them. This chooses components; it does not decide the rights in the
+translated documents, which depend on the source ([above](#what-a-run-records)).
+
+## The candidate backends
+
+The licence each backend considered in the backend comparison brings into a run, for information
+([the candidate survey](../evaluation/backends.md#the-candidate-survey-june-2026)). Behind LINDAT's Tag-and-Protect,
+a run also lists UDPipe's CC BY-NC-SA 4.0 models.
+
+| Backend                             | Component licence  |
+|-------------------------------------|--------------------|
+| LINDAT/CUBBITT                      | CC BY-NC-SA 4.0    |
+| Cohere Command A (research weights) | CC BY-NC 4.0       |
+| GLM-5.2                             | MIT                |
+| MADLAD-400                          | Apache-2.0         |
+| EuroLLM                             | Apache-2.0         |
+| NLLB-200                            | CC BY-NC 4.0       |
+| Opus-MT                             | CC BY 4.0          |
+| Qwen3.8-27B                         | Apache-2.0         |
+| DeepL API                           | proprietary (paid) |
+
+A glossary-native backend that retires Tag-and-Protect also removes the UDPipe dependency, so a run with only
+permissive components needs both the backend and the lemmatiser replaced, or the vocabulary feature disabled. The language-model backends
+(`openai_compatible`, `ct2` EuroLLM) take the vocabulary in the prompt and call no UDPipe.

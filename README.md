@@ -10,7 +10,7 @@
 
 # ATRIUM Translator - Agent Skill 🤖🌍
 
-### Goal: let coding agents translate archival XML documents via a server-client skill
+### Goal: let coding agents translate AMČR metadata records via a server-client skill
 
 This branch (`agent-skill`) packages the **ATRIUM Translator API service** together
 with a **Skill for coding agents** (Claude Code, Codex, Gemini/Antigravity). The
@@ -22,7 +22,7 @@ design follows a strict server-client split:
 - **Client** 🪶 - [`scripts/atrium_translate.py`](scripts/atrium_translate.py), a
   **zero-dependency** stdlib-only script that agents call directly.
 - **Skill contract** 📜 - [`SKILL.md`](SKILL.md) tells the agent when and how to
-  use it: ALTO vs metadata modes, language handling, error playbooks.
+  use it: the job's field list, metadata vs ALTO (research) mode, language handling, error playbooks.
 
 For the batch CLI, vocabulary Tag-and-Protect tooling, backend evaluation, and full
 project documentation, see the
@@ -48,7 +48,8 @@ git clone -b agent-skill https://github.com/ufal/atrium-translator.git
 cd atrium-translator
 
 bash scripts/server.sh                                                        # start the server
-python3 scripts/atrium_translate.py small_data_samples/MTX201501307_anon.alto.xml
+python3 scripts/atrium_translate.py small_data_samples/C-202000543A-DT-27.xml \
+    --xpaths amcr-fields.example.txt
 ```
 
 > [!NOTE]
@@ -83,7 +84,7 @@ Clone the branch into your project and point `AGENTS.md` at it:
 
 ```
 Use the ATRIUM translator skill from `atrium-translator/SKILL.md` for
-translating ALTO OCR pages and AMCR metadata XML between languages.
+translating the fields of AMČR metadata records into English.
 Start the server with `bash atrium-translator/scripts/server.sh`, then run
 `python3 atrium-translator/scripts/atrium_translate.py [FILES...]`.
 ```
@@ -93,9 +94,7 @@ Update any install with `git pull` inside the cloned skill directory.
 ## Server setup 🖥️
 
 The server exposes four endpoints (see [`service/README.md`](service/README.md)
-for details): `GET /info`, `GET /health`, `GET /ready`, `POST /translate`. A minimal
-demo frontend — which documents the same calls as a `curl` recipe — is mounted at
-`/frontend`.
+for details): `GET /info`, `GET /health`, `GET /ready`, `POST /translate`.
 
 ```bash
 bash scripts/server.sh          # auto: Docker Compose api service, else local uvicorn
@@ -109,15 +108,16 @@ The script is idempotent and waits on `/ready` (readiness). Port defaults to `80
 ## Client usage 🪶
 
 ```bash
-python3 scripts/atrium_translate.py page.alto.xml                     # ALTO → page_en.alto.xml
-python3 scripts/atrium_translate.py record.xml --no-alto              # AMCR metadata mode
-python3 scripts/atrium_translate.py page.alto.xml --target-lang de    # different target
-python3 scripts/atrium_translate.py page.alto.xml -o -                # XML to stdout
-python3 scripts/atrium_translate.py --info                            # capabilities
+python3 scripts/atrium_translate.py record.xml --xpaths fields.txt     # AMČR record → record_en.xml
+python3 scripts/atrium_translate.py record.xml --xpaths fields.txt -o - # XML to stdout
+python3 scripts/atrium_translate.py page.alto.xml                      # ALTO page (research)
+python3 scripts/atrium_translate.py --info                             # capabilities
 ```
 
-The output is the translated XML document (structure preserved); mode and
-language semantics are documented in [`SKILL.md`](SKILL.md#modes--languages-).
+The output is the translated XML document (structure preserved). `fields.txt` is the
+job's XPath list, which belongs to AMČR; [`amcr-fields.example.txt`](amcr-fields.example.txt)
+is only a template. Mode and language semantics are documented in
+[`SKILL.md`](SKILL.md#modes--languages-).
 
 ## Remote server / LINDAT 🌐
 
