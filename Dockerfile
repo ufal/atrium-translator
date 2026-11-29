@@ -104,7 +104,12 @@ RUN useradd --create-home --uid 10001 atrium \
 ENV HOME=/home/atrium
 USER atrium
 
-ENTRYPOINT ["python", "main.py"]
+# container_entrypoint.py (hub-canonical, vendored; atrium-project#66) runs /app/main.py by its absolute path with
+# the arguments `docker run` passes, as before. A first argument that names a shell or Python
+# (`/bin/sh tool_script.sh`) runs as given: that is how Galaxy starts a tool's container, in the
+# job's own working directory, where the old relative `python main.py` failed. It ends in os.execv,
+# so the program is PID 1.
+ENTRYPOINT ["python", "/app/container_entrypoint.py", "/app/main.py"]
 CMD ["/data/input", "--alto", "--formats", "alto.xml", "--target_lang", "en", "-o", "/data/output"]
 
 

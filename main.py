@@ -29,8 +29,8 @@ except ImportError:
         print()
 
 
-from atrium_document import DocumentRecord, canonical_doc_id, load_document, validate_baseline, validate_document
-from atrium_limits import LimitExceeded
+from atrium_document import DocumentRecord, canonical_doc_id, load_document, validate_baseline
+from atrium_limits import ContentLimitError, LimitExceeded
 from atrium_paradata import ParadataLogger
 from processors.backend import TranslationBackend, get_backend
 from processors.identifier import LanguageIdentifier
@@ -45,10 +45,13 @@ from tool_limits import TRANSLATION_CHUNK_CHARS
 from utils import (
     DEFAULT_OUTPUT_MODE,
     OUTPUT_MODES,
+    XML_KIND_ALTO,
     load_xsd,
     normalize_output_mode,
     process_alto_xml,
     process_metadata_xml,
+    validate_xml_with_xsd,
+    xml_kind,
 )
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -56,67 +59,175 @@ from utils import (
 # ──────────────────────────────────────────────────────────────────────────────
 
 
-def _build_paradata_config(args, config: configparser.ConfigParser) -> dict:
-    """Return a JSON-serialisable snapshot of all run-time parameters."""
-    backend_name = str(getattr(args, "backend", "") or "lindat")
+def translated_filename(input_name, target_lang: str) -> str:
+    """The translated file's name: ``<doc>_<target>.alto.xml`` for an ALTO name, else
+    ``<stem>_<target><suffix>``. The command line and ``/translate`` name their output with this
+    one function (atrium-project#72); the service used to carry its own copy."""
+    name = Path(str(input_name)).name
+    if name.endswith(".alto.xml"):
+        return f"{name[: -len('.alto.xml')]}_{target_lang}.alto.xml"
+    path = Path(name)
+    return f"{path.stem}_{target_lang}{path.suffix}"
 
+
+def build_run_config(
+    *,
+    backend_name: str,
+    source_lang: str,
+    target_lang: str,
+    mode: str,
+    output_mode: str,
+    translator=None,
+    default_source_lang: str | None = None,
+    allowed_languages=None,
+    formats: str = "",
+    xsd: str = "",
+    xsd_strict: bool = False,
+    fast_align: bool = False,
+) -> dict:
+    """The run's parameters as its paradata records them: one builder for the command line and
+    the service (atrium-project#72), so a batch run and a ``/translate`` call record the same keys.
+
+    Settings only (atrium-project#84 decision 1): never a path or the name of a file the run read
+    or wrote. The records are the run's inputs and outputs by distribution name; the vocabulary, a
+    local XSD and the command line's field list are input entries by file name and SHA-512
+    (`run_input_files`, decision 2). An XSD given as a URL is a setting (``xsd_url``).
+
+    *mode* is ``alto``, ``metadata`` or, when each file's root element decides, ``detect``.
+    *translator* is the live backend when there is one: its ``base_url`` (LINDAT) or
+    ``describe()`` (CT2, LLM) names what the run actually called. Without it the backend's
+    settings are resolved the way the backend resolves them.
+    """
+    backend_name = str(backend_name or "lindat")
     cfg = {
-        "input_path": str(args.input_path),
-        "output_dir": str(args.output or config.get("DEFAULT", "output", fallback="")),
-        "source_lang": str(args.source_lang),
-        "target_lang": str(args.target_lang),
-        "formats": str(args.formats),
-        "mode": "alto" if args.alto else "metadata",
+        "source_lang": str(source_lang),
+        "target_lang": str(target_lang),
+        "formats": str(formats or ""),
+        "mode": str(mode),
         # #46: replace vs append is an output-CONTRACT choice, so it belongs in the
         # provenance record — a consumer holding the artifact needs to know whether
         # the source-language text was kept beside the translation or overwritten.
-        "output_mode": str(getattr(args, "output_mode", DEFAULT_OUTPUT_MODE) or DEFAULT_OUTPUT_MODE),
+        "output_mode": str(output_mode or DEFAULT_OUTPUT_MODE),
         "translation_backend": backend_name,
-        "xpaths_file": str(args.xpaths or ""),
-        "xsd_url": str(args.xsd or ""),
-        "vocabulary": str(args.vocabulary or ""),
+        "xsd_url": str(xsd) if "://" in str(xsd or "") else "",
+        "xsd_strict": bool(xsd_strict),
+        "fast_align": bool(fast_align),
         "chunk_limit": TRANSLATION_CHUNK_CHARS.get(),
         "lang_id_model": "facebook/fasttext-language-identification",
     }
 
-    # Two fixes to one line (atrium-project#63):
-    #
-    # 1. The guard. This field was recorded unconditionally, so every CLI run on
-    #    the LLM or CT2 backend claimed a LINDAT endpoint it never contacted.
-    #    service/api.py has had the backend guard since finding M1; the CLI path
-    #    never got it.
-    # 2. The value. Resolved through the same function LindatTranslator uses, so
-    #    the record names the host the run actually calls once the endpoint is
-    #    configurable — paradata is a provenance claim, and one that is
-    #    confidently wrong is worse than one that is absent.
-    #
-    # Imported inside the function: the translator instance does not exist until
-    # later in main(), and a module-level import here would pull requests/tqdm
-    # into every run regardless of backend.
+    # The endpoint or model the run actually calls (atrium-project#63, finding M1). A LINDAT run
+    # records the host its backend resolves; any other backend records what describe() reports
+    # and never a LINDAT endpoint it did not contact. Imported here: the translator modules pull
+    # requests and the backends' own dependencies, which a run on another backend does not need.
     if backend_name == "lindat":
-        from processors.translator import resolve_translation_url
+        url = getattr(translator, "base_url", None) if translator is not None else None
+        if not isinstance(url, str) or not url.strip():
+            from processors.translator import resolve_translation_url
 
-        cfg["translation_api"] = resolve_translation_url().rstrip("/") + "/"
-    elif backend_name == "ct2":
-        # Which model, device and quantisation translated: the same CT2_* the backend reads.
-        from processors.ct2_translator import CT2Translator
+            url = resolve_translation_url()
+        cfg["translation_api"] = url.rstrip("/") + "/"
+    else:
+        describe = getattr(translator, "describe", None) if translator is not None else None
+        if not callable(describe) and backend_name == "ct2":
+            from processors.ct2_translator import CT2Translator
 
-        cfg.update(CT2Translator().describe())
-    elif backend_name == "openai_compatible":
-        # Which model, provider and endpoint host translated (LLM_*; never the key).
-        from processors.llm_translator import LLMTranslator
+            describe = CT2Translator().describe
+        elif not callable(describe) and backend_name == "openai_compatible":
+            from processors.llm_translator import LLMTranslator
 
-        cfg.update(LLMTranslator().describe())
+            describe = LLMTranslator().describe
+        details = describe() if callable(describe) else None
+        if isinstance(details, dict):
+            cfg.update(details)
 
-    # The language-identification policy actually in force (processors/language.py),
-    # not the literal 0.2 this used to record — which the ALTO path never applied.
-    # Meaningful only with source_lang=auto; recorded either way so two runs can be
-    # compared. The backend-derived language set is resolved later, once the backend
-    # exists, and is reported in each document's log line.
-    cfg.update(SourceLanguagePolicy.from_env(default=getattr(args, "default_source_lang", None)).describe())
-    if cfg["lang_id_languages"] == "any":
+    # The language-identification policy actually in force (processors/language.py).
+    # Meaningful only with source_lang=auto; recorded either way so two runs can be compared.
+    # Without the backend's language set (the command line builds this before the backend
+    # exists) the set is reported as the backend's; main() records the set itself once the
+    # backend is up, so both entry points name the same languages.
+    cfg.update(SourceLanguagePolicy.from_env(default=default_source_lang, allowed=allowed_languages).describe())
+    if cfg["lang_id_languages"] == "any" and allowed_languages is None:
         cfg["lang_id_languages"] = "backend-supported"
     return cfg
+
+
+def run_outcome_config(
+    *,
+    protected_by_doc: dict | None = None,
+    degenerate_by_doc: dict | None = None,
+    xsd_verdicts: dict | None = None,
+    xsd_strict: bool = False,
+) -> dict:
+    """What a run adds to its paradata config once its documents are translated: one helper for
+    the command line and the service (atrium-project#72), so a batch run and a ``/translate`` call
+    record the same keys.
+
+    *protected_by_doc* (``{doc_id: terms}``, with a vocabulary) and *degenerate_by_doc*
+    (``{doc_id: replies}``, LINDAT) give ``vocabulary_protected_terms`` and
+    ``lindat_degenerate_replies`` with their ``_total``; *xsd_verdicts* (``{file: (doc_id, valid)}``,
+    with a schema) gives ``xsd_validation``. A key is left out when its input is empty.
+    """
+    cfg: dict = {}
+    if protected_by_doc:
+        cfg["vocabulary_protected_terms"] = dict(protected_by_doc)
+        cfg["vocabulary_protected_terms_total"] = sum(protected_by_doc.values())
+    if degenerate_by_doc:
+        cfg["lindat_degenerate_replies"] = dict(degenerate_by_doc)
+        cfg["lindat_degenerate_replies_total"] = sum(degenerate_by_doc.values())
+    if xsd_verdicts:
+        invalid = sorted(doc for doc, ok in xsd_verdicts.values() if not ok)
+        cfg["xsd_validation"] = {
+            "valid": len(xsd_verdicts) - len(invalid),
+            "invalid": invalid,
+            "strict": bool(xsd_strict),
+        }
+    return cfg
+
+
+def degenerate_replies(translator) -> int | None:
+    """The degenerate replies the backend re-requested for the last document (LINDAT), or None
+    for a backend that does not count them."""
+    count = getattr(translator, "degenerate_replies", None)
+    return count if isinstance(count, int) and not isinstance(count, bool) else None
+
+
+def _build_paradata_config(args, config: configparser.ConfigParser, translator=None, allowed_languages=None) -> dict:
+    """The command line's run parameters, through the builder the service uses (``build_run_config``):
+    settings only; the files it reads are input entries (``run_input_files``). With the live
+    *translator*, what its backend reports (``describe()``, the LINDAT host) and the languages it
+    accepts, as the service records them once its backend is warm."""
+    return build_run_config(
+        translator=translator,
+        allowed_languages=allowed_languages,
+        backend_name=str(getattr(args, "backend", "") or "lindat"),
+        source_lang=args.source_lang,
+        target_lang=args.target_lang,
+        mode=_run_mode(args),
+        output_mode=str(getattr(args, "output_mode", DEFAULT_OUTPUT_MODE) or DEFAULT_OUTPUT_MODE),
+        default_source_lang=getattr(args, "default_source_lang", None),
+        formats=str(args.formats),
+        xsd=str(args.xsd or ""),
+        xsd_strict=bool(getattr(args, "xsd_strict", False)),
+        fast_align=bool(getattr(args, "fast_align", False)),
+    )
+
+
+def run_input_files(*, vocabulary=None, xsd=None, xpaths=None) -> list[str]:
+    """The files a run reads besides the records (atrium-project#84 decisions 1 and 2): the
+    vocabulary, a local XSD (an XSD URL is a setting) and the command line's field list, as input
+    entries by file name and SHA-512 (``ParadataLogger.add_input_files``). Those not given, or not
+    files, are left out."""
+    paths = [vocabulary, None if "://" in str(xsd or "") else xsd, xpaths]
+    return [str(p) for p in paths if p and Path(str(p)).is_file()]
+
+
+def _run_mode(args) -> str:
+    """``alto`` or ``metadata`` when the caller chose (``--alto``, ``--xpaths``, ``--formats``),
+    ``detect`` when each file's root element decides (``utils.xml_kind``)."""
+    if getattr(args, "mode_explicit", True):
+        return "alto" if args.alto else "metadata"
+    return "detect"
 
 
 #: (atrium-project#10, D4) One-shot latch for the "validation is unavailable" warning.
@@ -188,8 +299,8 @@ def _baseline_is_invalid(baseline: Path | None) -> bool:
     except Exception as exc:
         _doc_warn(
             f"inherited baseline {Path(baseline).name} does not validate against "
-            f"atrium_document.schema.json — {exc}. Accreting onto it anyway; this stage's "
-            f"own output gate is downgraded to a warning as a result."
+            f"atrium_document.schema.json — {exc}. It is handed back anyway, with nothing "
+            f"added (the translator writes no block)."
         )
         return True
     return False
@@ -228,30 +339,6 @@ def record_doc_id(file_path: Path, baseline: Path | None) -> str:
     except Exception:
         return derived
     return inherited or derived
-
-
-def _validate_own_output(doc: DocumentRecord, baseline_was_invalid: bool) -> None:
-    """The Layer D gate on the translator's own output, called before ``finalize()`` (D4).
-
-    Raises on a schema failure so the record is never emitted — ``DocumentRecord``'s context
-    manager only finalises when the body leaves without an exception, so raising here is what
-    makes "no doc.json is emitted if validation fails" true. The one exception is an
-    already-invalid baseline: the failure is then almost certainly the inherited one, and
-    refusing to write would discard this stage's work along with the upstream stage's.
-    """
-    try:
-        validate_document(doc.to_dict())
-    except (RuntimeError, FileNotFoundError) as exc:
-        _warn_validation_unavailable(str(exc))
-    except Exception as exc:
-        if baseline_was_invalid:
-            _doc_warn(
-                f"translator output for {doc.doc_id} does not validate — {exc}. Emitting it "
-                f"anyway: the inherited baseline was already invalid, so this is very likely "
-                f"not our defect to refuse."
-            )
-            return
-        raise
 
 
 def fetch_xml_from_url(url: str, download_dir: Path) -> Path | None:
@@ -406,6 +493,11 @@ def parse_arguments():
     defaults = config["DEFAULT"] if "DEFAULT" in config else {}
     # Asked for on the command line, before config.txt fills the gaps (see `formats` below).
     xpaths_on_cli = args.xpaths is not None
+    # The mode is the caller's when the command line names it: --alto, --xpaths or --formats.
+    # Otherwise each file's root element decides (utils.xml_kind), as /translate decides an
+    # upload sent without is_alto (atrium-project#72); config.txt's `formats` then only says
+    # which files a directory scan picks up.
+    args.mode_explicit = bool(args.alto or xpaths_on_cli or args.formats is not None)
 
     if args.input_path is None and "input_path" in defaults:
         args.input_path = Path(defaults["input_path"])
@@ -439,8 +531,8 @@ def parse_arguments():
             args.formats = "xml,txt"
     if args.backend is None:
         args.backend = defaults.get("translation_backend") or os.environ.get("TRANSLATION_BACKEND") or "lindat"
-    if args.xpaths is None and "fields" in defaults:
-        args.xpaths = Path(defaults["fields"])
+    # The field list comes with each job (D34): AMČR's list (aiscr-webamcr#3570) is passed per
+    # run with --xpaths. There is no default; amcr-fields.example.txt is a template example only.
     if args.xsd_strict is None:
         args.xsd_strict = os.environ.get("XSD_STRICT", "").strip().lower() in ("1", "true", "yes", "on")
     if args.output_mode is None:
@@ -466,11 +558,7 @@ def parse_arguments():
 
 def generate_output_path(input_file: Path, base_output: Path, args, is_batch: bool = False) -> Path:
     """Build the destination path for a translated XML file."""
-    if input_file.name.endswith(".alto.xml"):
-        base_name = input_file.name[: -len(".alto.xml")]
-        new_filename = f"{base_name}_{args.target_lang}.alto.xml"
-    else:
-        new_filename = f"{input_file.stem}_{args.target_lang}{input_file.suffix}"
+    new_filename = translated_filename(input_file.name, args.target_lang)
 
     if is_batch:
         return base_output / new_filename
@@ -481,21 +569,33 @@ def generate_output_path(input_file: Path, base_output: Path, args, is_batch: bo
     return input_file.with_name(new_filename)
 
 
+#: The AMČR distribution names this tool's paradata use (paradata 3.0, atrium-project#84): the
+#: record-level job reads `metadata` and writes `metadata-en`; full-text and ALTO translation
+#: read the document's original (a name AMČR has not settled yet, atrium-project#84 Q11).
+METADATA_DISTRIBUTION = "metadata"
+METADATA_EN_DISTRIBUTION = "metadata-en"
+ORIGINAL_DISTRIBUTION = "original"
+
+
+def _record_translation_facts(paradata_logger, doc_id: str, facts: dict) -> None:
+    """Add one document's translation facts (the language pair, the backend, the output mode,
+    the language detected, the unsupported languages met) to the run's `translations` parameter,
+    keyed by doc_id. Language codes and counts only: no field text (D34)."""
+    if not facts:
+        return
+    current = dict((getattr(paradata_logger, "_parameters", {}) or {}).get("translations") or {})
+    current[str(doc_id)] = dict(facts)
+    paradata_logger.set_parameter("translations", current)
+
+
 def log_backend_components(translator, paradata_logger, *, detected: bool = False) -> None:
-    """Record the licence components this run's translation uses, on *paradata_logger*.
+    """Record the components this run's translation uses, on *paradata_logger*.
 
     FastText when the source language was detected (*detected*), then the selected
     backend's own set: ``license_components(vocab_loaded)`` where the backend has
     one (issue #4), else the historical LINDAT set. ``log_component`` is a dict
-    write, so calling this again is a no-op.
-
-    It must run BEFORE a document record takes the licence block
-    (``doc.add_license_detail``). It used to run only after the first file had
-    finished, and the HTTP service called it after ``process_single_file`` had
-    returned, so the first record of every run — and therefore every record of a
-    one-file pipeline stage or ``/translate`` call — was written with no backend
-    component: ``CC BY-NC 4.0`` ("no components recorded") where the run actually
-    resolves to CC BY-NC-SA 4.0 (LINDAT's models), losing the share-alike duty.
+    write, so calling this again is a no-op. Each component is listed with its own
+    terms (paradata 3.0, atrium-project#84); no licence is computed from the list.
     """
     if detected:
         paradata_logger.log_component("fasttext")
@@ -511,6 +611,13 @@ def log_backend_components(translator, paradata_logger, *, detected: bool = Fals
             paradata_logger.log_component(comp)
 
 
+def _refused(logger: ParadataLogger) -> int:
+    """A usage error found once the run has started: nothing was translated. The run's paradata
+    say `failed` (D13, atrium-project#84), not `completed` with nothing in them."""
+    logger.fail("usage error: the run was refused before anything was translated")
+    return EXIT_USAGE
+
+
 def process_single_file(
     file_path: Path,
     output_file: Path,
@@ -522,6 +629,8 @@ def process_single_file(
     xsd_schema=None,
     lang_policy: SourceLanguagePolicy | None = None,
     xsd_verdicts: dict | None = None,
+    name_log: bool = False,
+    xsd_errors: dict | None = None,
 ) -> tuple[bool, int]:
     """
     Process a single XML file (ALTO or metadata).
@@ -536,6 +645,14 @@ def process_single_file(
     *lang_policy* is the source-language policy for ``--source_lang auto``
     (built once in ``main()``); ``None`` lets ``utils`` build it from the
     environment and the backend.
+
+    *xsd_errors* (when given) receives ``{file name: the validator's messages}`` for a record that
+    fails a strict XSD check: the translation itself is not kept (D13), so the service reads its 422
+    detail from here.
+
+    *name_log*: the command line names the ``_log.csv`` it wrote as an output entry, by file name
+    and SHA-512 (atrium-project#84 decision 1). The service does not: its record is
+    ``paradata/metadata-en``, which holds no per-field log.
     """
     translator.reset_protected_count()
     # LindatTranslator also counts replies it rejected as degenerate and re-requested;
@@ -562,10 +679,6 @@ def process_single_file(
     file_key = canonical_doc_id(file_path)
     doc_id = record_doc_id(file_path, args.document_json)
     csv_log_path = output_file.with_name(f"{file_key}_log.csv")
-    # The paradata file this run writes, or its run_uuid when it writes none (the service,
-    # atrium-project#71).
-    paradata_ref = _logger.paradata_ref
-
     doc_json_out = args.document_json_out or output_file.with_name(f"{doc_id}.document.json")
     success = False
 
@@ -602,82 +715,93 @@ def process_single_file(
         )
 
         try:
-            # D4: validate what we INHERITED before writing onto it. Warn-and-continue, but
-            # remember the verdict — it decides whether our own gate below raises or warns.
-            baseline_was_invalid = _baseline_is_invalid(args.document_json)
+            # Record schema 2.0 (atrium-project#84): the translator writes nothing into the
+            # record. A record given with the file is read for its doc_id and handed back
+            # unchanged; an invalid one is only reported.
+            _baseline_is_invalid(args.document_json)
+            # Opened before translating, so a record that cannot be read fails the file first.
+            sent = (
+                DocumentRecord.open(doc_id, "translator", baseline=args.document_json)
+                if args.document_json and Path(args.document_json).is_file()
+                else None
+            )
+            facts: dict = {}
+            if args.alto:
+                process_alto_xml(
+                    file_path,
+                    output_file,
+                    translator,
+                    args.source_lang,
+                    args.target_lang,
+                    csv_writer,
+                    identifier,
+                    line_anchors=not args.fast_align,
+                    facts=facts,
+                    backend=args.backend,
+                    doc_id=doc_id,
+                    output_mode=getattr(args, "output_mode", DEFAULT_OUTPUT_MODE),
+                    lang_policy=lang_policy,
+                )
+                xml_written = True
+                # Full-text and ALTO translation is not a pipeline step: nothing it writes is a
+                # stored distribution, so the paradata name only what it read.
+                _logger.add_input(ORIGINAL_DISTRIBUTION, path=str(file_path), media_type="application/xml")
+            else:
+                xsd_valid = process_metadata_xml(
+                    file_path,
+                    output_file,
+                    xpaths_list,
+                    translator,
+                    args.source_lang,
+                    args.target_lang,
+                    xsd_schema=xsd_schema,
+                    csv_writer=csv_writer,
+                    identifier=identifier,
+                    facts=facts,
+                    backend=args.backend,
+                    doc_id=doc_id,
+                    output_mode=getattr(args, "output_mode", DEFAULT_OUTPUT_MODE),
+                    lang_policy=lang_policy,
+                )
+                if xsd_verdicts is not None and xsd_valid is not None:
+                    xsd_verdicts[file_path.name] = (doc_id, bool(xsd_valid))
+                if xsd_valid is False and getattr(args, "xsd_strict", False):
+                    # D13, the same on the command line and in the service: a translation that
+                    # does not validate under --xsd-strict is not a result. Nothing is written or
+                    # named as an output, and the document fails (the service answers 422).
+                    if xsd_errors is not None:
+                        xsd_errors[file_path.name] = xsd_error_text(Path(output_file), xsd_schema)
+                    Path(output_file).unlink(missing_ok=True)
+                    raise XsdStrictError(f"{file_path.name}: the translation does not validate (--xsd-strict)")
+                xml_written = True
+                # The record-level job (contract §6): `metadata` in, `metadata-en` out, each by
+                # SHA-512. The field list is a parameter; no field text enters the paradata.
+                _logger.add_input(METADATA_DISTRIBUTION, path=str(file_path), media_type="application/xml")
+                _logger.add_output(METADATA_EN_DISTRIBUTION, path=str(output_file), media_type="application/xml")
 
-            with DocumentRecord.open(
-                doc_id=doc_id,
-                program="translator",
-                baseline=args.document_json,
-                run_id=_logger.run_id,
-                run_uuid=_logger.run_uuid,
-                paradata_ref=paradata_ref,
-            ) as doc:
-                if args.alto:
-                    process_alto_xml(
-                        file_path,
-                        output_file,
-                        translator,
-                        args.source_lang,
-                        args.target_lang,
-                        csv_writer,
-                        identifier,
-                        line_anchors=not args.fast_align,
-                        doc=doc,
-                        backend=args.backend,
-                        doc_id=doc_id,
-                        output_mode=getattr(args, "output_mode", DEFAULT_OUTPUT_MODE),
-                        lang_policy=lang_policy,
-                    )
-                    xml_written = True
-                else:
-                    xsd_valid = process_metadata_xml(
-                        file_path,
-                        output_file,
-                        xpaths_list,
-                        translator,
-                        args.source_lang,
-                        args.target_lang,
-                        xsd_schema=xsd_schema,
-                        csv_writer=csv_writer,
-                        identifier=identifier,
-                        doc=doc,
-                        backend=args.backend,
-                        doc_id=doc_id,
-                        output_mode=getattr(args, "output_mode", DEFAULT_OUTPUT_MODE),
-                        lang_policy=lang_policy,
-                    )
-                    xml_written = True
-                    if xsd_verdicts is not None and xsd_valid is not None:
-                        xsd_verdicts[file_path.name] = (doc_id, bool(xsd_valid))
+            # What shaped this document's translation (the language pair, the backend, the
+            # output mode, the language detected): parameters of the run, per document.
+            _record_translation_facts(_logger, doc_id, facts)
 
-                # The translation is done, so the components it used are known: record
-                # them BEFORE the record takes the licence block, or the first record
-                # of a run carries no backend component (see log_backend_components).
-                log_backend_components(translator, _logger, detected=identifier is not None)
+            # The components this translation used (see log_backend_components).
+            log_backend_components(translator, _logger, detected=identifier is not None)
 
-                # Append derived step outputs and licenses to the accretion model
-                doc.add_derived_from("translated_xml", output_file.name)
-                doc.add_license_detail(_logger.get_license_block())
-
-                # D4: the Layer D gate, at this repo's single document-write chokepoint.
-                # Raising here (rather than after finalize()) is what makes "no doc.json is
-                # emitted if validation fails" true: DocumentRecord.__exit__ only finalises a
-                # body that left without an exception.
-                _validate_own_output(doc, baseline_was_invalid)
-
-                doc.finalize(str(doc_json_out))
+            # A record sent with the file goes back with nothing added: the translator owns no
+            # block (`translations` and `entities[].translation_en` are reserved, not in the
+            # pilot). It is handed on as a 2.0 record — a seed gains `schema_version` and
+            # `record_type`, a 1.x record is migrated — and its content is unchanged.
+            if sent is not None:
+                sent.finalize(str(doc_json_out))
+                _logger.log_success("json")
 
             _logger.log_success("xml")
             _logger.log_success("csv")
-            if args.document_json or args.document_json_out:
-                _logger.log_success("json")
             success = True
 
-        except LimitExceeded:
+        except (LimitExceeded, ContentLimitError):
             # A limit refusal is the caller's answer (413/422/504 `limit_exceeded`), not a
-            # per-file failure to log and skip (atrium-project#53).
+            # per-file failure to log and skip (atrium-project#53). A limit that trimmed,
+            # skipped or stopped content fails the job (D13): nothing of it is a result.
             _logger.note_limits(limit_notes)
             raise
         except Exception as e:
@@ -693,6 +817,10 @@ def process_single_file(
     # failed document is visible in the output folder as before.
     if xml_written or not csv_log_path.exists():
         os.replace(partial_log_path, csv_log_path)
+        # A file the command line wrote that is not a distribution: named by its file name and
+        # SHA-512, `stored: false` (atrium-project#84 decision 1); its rows stay out of the paradata.
+        if name_log:
+            _logger.add_output_files(str(csv_log_path), media_type="text/csv")
     else:
         partial_log_path.unlink(missing_ok=True)
 
@@ -705,6 +833,65 @@ def process_single_file(
 # ──────────────────────────────────────────────────────────────────────────────
 
 
+def _file_args(args, file_path: Path, is_batch: bool) -> argparse.Namespace:
+    """The run's arguments for one file: in a batch, its own baseline and record path.
+
+    ``--document-json`` and ``--document-json-out`` are directories in a batch (checked in
+    ``main``): the baseline is ``<dir>/<doc_id>.document.json`` when it exists, and the record
+    is written to ``<out dir>/<doc_id>.document.json``. A one-file run keeps them as given.
+    """
+    file_args = argparse.Namespace(**vars(args))
+    if not is_batch:
+        return file_args
+    baseline = None
+    if args.document_json:
+        candidate = Path(args.document_json) / f"{canonical_doc_id(file_path)}.document.json"
+        baseline = candidate if candidate.is_file() else None
+    file_args.document_json = baseline
+    if args.document_json_out:
+        out_dir = Path(args.document_json_out)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        file_args.document_json_out = out_dir / f"{record_doc_id(file_path, baseline)}.document.json"
+    return file_args
+
+
+def _read_xpaths(path: Path) -> list[str]:
+    """The XPaths of a ``--xpaths`` file: one per line, blank lines and comments left out. A line is
+    a comment when it starts with ``#`` after its leading spaces, as in the service's ``xpaths``
+    field (``service/api.py`` ``_parse_xpaths``)."""
+    with open(path, "r", encoding="utf-8") as f:
+        return [xpath for xpath in (line.strip() for line in f) if xpath and not xpath.startswith("#")]
+
+
+def _choose_mode(file_args, file_path: Path, xpaths_list: list[str], detected_kinds: dict) -> str | None:
+    """Set ``file_args.alto`` for one file; return why the file cannot be translated, or None.
+
+    A mode the caller named (``--alto``, ``--xpaths``, ``--formats``) is kept, with a warning
+    when the file's root element says otherwise. Without one, the root element decides
+    (``utils.xml_kind``, the function ``/translate`` uses for an upload sent without
+    ``is_alto``), and the decision is recorded per document in the paradata.
+    """
+    try:
+        kind = xml_kind(file_path)
+    except (ValueError, OSError) as exc:
+        if file_args.mode_explicit:
+            return None  # the chosen mode reports the file's own error, as before
+        return f"cannot tell ALTO from a metadata record: {exc}"
+    if file_args.mode_explicit:
+        if (kind == XML_KIND_ALTO) != bool(file_args.alto):
+            print(
+                f"[WARN] {file_path.name}: its root element makes it {kind}, but this run translates it as "
+                f"{'ALTO' if file_args.alto else 'a metadata record'} (--alto, --xpaths and --formats decide); "
+                "leave them out to let each file decide."
+            )
+        return None
+    file_args.alto = kind == XML_KIND_ALTO
+    detected_kinds[canonical_doc_id(file_path)] = kind
+    if not file_args.alto and not xpaths_list:
+        return "a metadata record, and no XPath targets were given (--xpaths FILE, one XPath per line)"
+    return None
+
+
 # ── Process exit codes ────────────────────────────────────────────────────────
 # main() used to `return` on every failure path with no sys.exit anywhere, so the
 # process exited 0 whatever happened: a Kubernetes Job or cron wrapper around the
@@ -712,6 +899,22 @@ def process_single_file(
 # vocabulary the ecosystem already publishes for its agent-skill clients
 # (atrium-project docs/agent_skill_strategy.md): 0 ok, 1 usage/input, and a
 # distinct code per outcome a caller would want to branch on.
+class XsdStrictError(Exception):
+    """A translation that does not validate against the XSD under --xsd-strict / xsd_strict."""
+
+
+def xsd_error_text(output_path: Path, schema) -> str:
+    """The validator's messages for a translated file, as ``utils.validate_xml_with_xsd`` gives them."""
+    from lxml import etree
+
+    try:
+        tree = etree.parse(str(output_path), etree.XMLParser(resolve_entities=False, no_network=True))
+    except Exception as exc:  # the translation was written by this run; unreadable is a defect
+        return f"the translated file cannot be read back: {exc}"
+    _, errors = validate_xml_with_xsd(tree, schema)
+    return errors
+
+
 EXIT_OK = 0
 EXIT_USAGE = 1  # bad arguments, missing input path, unloadable XSD
 EXIT_NO_INPUT = 2  # arguments were fine; nothing matched the allowed formats
@@ -731,25 +934,88 @@ def main() -> int:
         print("[ERROR] Input path does not exist. Provide a valid file or directory.")
         return EXIT_USAGE
 
-    out_dir = args.output or Path.cwd() / f"translated_{args.target_lang}"
+    # `-o <file>.xml` with one input names the translated file itself; it used to be created as a
+    # DIRECTORY of that name, with the translation inside (atrium-project#72). Anything else is
+    # the output directory, as before.
+    output_file_override = None
+    named_one_file = input_path.is_file() and input_path.suffix.lower() != ".txt"
+    if named_one_file and args.output is not None and args.output.suffix.lower() == ".xml" and not args.output.is_dir():
+        output_file_override = args.output
+        out_dir = args.output.parent
+    else:
+        out_dir = args.output or Path.cwd() / f"translated_{args.target_lang}"
     out_dir.mkdir(parents=True, exist_ok=True)
+    is_batch = input_path.is_dir() or (input_path.suffix == ".txt")
 
     with ParadataLogger(
         program="translator",
         config=_build_paradata_config(args, config),
         paradata_dir=str(out_dir / "paradata"),
         output_types=["xml", "csv", "json"],
+        # para_config.txt beside this file, as the service finds it: read from the working
+        # directory, a run started elsewhere recorded version "unknown" and UNKNOWN licences.
+        config_dir=str(Path(__file__).resolve().parent),
     ) as _logger:
-        if not args.alto and not args.xpaths:
-            print("[ERROR] Specify either the --alto flag or provide --xpaths / 'fields' in config.")
-            return EXIT_USAGE
+        # The vocabulary, a local XSD and the field list, by file name and SHA-512 (decision 1).
+        _logger.add_input_files(
+            *run_input_files(
+                vocabulary=getattr(args, "vocabulary", None), xsd=args.xsd, xpaths=getattr(args, "xpaths", None)
+            )
+        )
+        if args.mode_explicit and not args.alto and not args.xpaths:
+            print("[ERROR] Specify either the --alto flag or the field list with --xpaths FILE.")
+            return _refused(_logger)
+
+        # The field list comes with each metadata job, as the service's `xpaths` field does. A
+        # metadata run whose list names no file, or holds no XPath, is refused before anything is
+        # translated, as the service refuses it (422 `missing_xpaths`): it used to copy every
+        # record untranslated and exit 0.
+        xpaths_list: list[str] = []
+        if args.xpaths is not None:
+            if args.xpaths.is_file():
+                xpaths_list = _read_xpaths(args.xpaths)
+            if not xpaths_list and not args.alto:
+                problem = (
+                    "holds no XPath (one per line; lines starting with # are comments)"
+                    if args.xpaths.is_file()
+                    else "names no file"
+                )
+                print(
+                    f"[ERROR] The field list {args.xpaths} {problem}. A metadata run translates the fields "
+                    "it lists: pass --xpaths with a file of XPaths, one per line."
+                )
+                return _refused(_logger)
+        if xpaths_list:
+            # The field list shaped every metadata translation of the run: a parameter.
+            _logger.set_parameter("xpaths", xpaths_list)
+
+        # A batch writes one record per document. One baseline file, or one --document-json-out
+        # file, used to serve every document of the batch: each record took the baseline's
+        # doc_id, and each overwrote the last (atrium-project#72). In a batch both name directories.
+        if is_batch and args.document_json and not Path(args.document_json).is_dir():
+            print(
+                "[ERROR] --document-json names one baseline record; a batch run takes a directory of them "
+                "(<doc_id>.document.json each), or none."
+            )
+            return _refused(_logger)
+        if (
+            is_batch
+            and args.document_json_out
+            and Path(args.document_json_out).suffix.lower() == ".json"
+            and not Path(args.document_json_out).is_dir()
+        ):
+            print(
+                "[ERROR] --document-json-out names one record; in a batch run pass a directory, and each "
+                "document's record is written there as <doc_id>.document.json."
+            )
+            return _refused(_logger)
 
         if args.vocabulary and not Path(args.vocabulary).is_file():
             print(
                 f"[ERROR] The vocabulary {args.vocabulary} does not exist. Pass --vocabulary with an existing CSV, "
                 "or clear `vocabulary =` in config.txt to translate without one."
             )
-            return EXIT_USAGE
+            return _refused(_logger)
         # Imported here, like the paradata config's backend imports: the module is the LINDAT client.
         from processors.translator import TranslationError
 
@@ -757,7 +1023,7 @@ def main() -> int:
             translator = get_backend(args.backend, vocab_path=args.vocabulary)
         except (TranslationError, ValueError) as exc:
             print(f"[ERROR] The {args.backend or 'lindat'} backend cannot start: {exc}")
-            return EXIT_USAGE
+            return _refused(_logger)
         # An explicit pair the backend cannot translate is refused before any file is touched
         # (translator#4); in auto mode, the language a segment falls back to is checked the same way.
         if args.source_lang == "auto":
@@ -772,7 +1038,7 @@ def main() -> int:
                 f"[ERROR] Cannot translate {pair_source} → {args.target_lang}: {pair_problem} "
                 f"Change {pair_hint}, or choose another --backend."
             )
-            return EXIT_USAGE
+            return _refused(_logger)
         # A backend with a model (ct2) loads it and runs one short generation now, as the
         # service does at startup: a model that cannot run stops the run here, with the fix,
         # instead of failing every segment of every file (translator#4).
@@ -782,7 +1048,20 @@ def main() -> int:
                 warm()
             except TranslationError as exc:
                 print(f"[ERROR] The {args.backend or 'lindat'} backend cannot start: {exc}")
-                return EXIT_USAGE
+                return _refused(_logger)
+        # The backend's settings and the languages it can translate into the target, now that it
+        # is up: the run's paradata named them only as "backend-supported" (build_run_config), the
+        # service's read them off its warm backend. Rebuilt the same way, so both record the same.
+        self_cfg = getattr(_logger, "config", None)
+        if isinstance(self_cfg, dict):
+            self_cfg.update(
+                _build_paradata_config(
+                    args,
+                    config,
+                    translator=translator,
+                    allowed_languages=allowed_source_languages(translator, args.target_lang),
+                )
+            )
         identifier = LanguageIdentifier() if args.source_lang == "auto" else None
         # One policy for the whole run: which detections are trusted, and what an
         # untrusted one falls back to. The accepted languages are those the backend
@@ -804,11 +1083,6 @@ def main() -> int:
         degenerate_by_doc: dict[str, int] = {}
         xsd_verdicts: dict[str, tuple[str, bool]] = {}
 
-        xpaths_list: list[str] = []
-        if args.xpaths and args.xpaths.exists():
-            with open(args.xpaths, "r", encoding="utf-8") as f:
-                xpaths_list = [line.strip() for line in f if line.strip() and not line.startswith("#")]
-
         # M2: compile the XSD schema once before the batch loop.
         # The old design re-fetched from the network on every file, which is
         # wasteful and fragile. Any load failure is fatal — abort cleanly here
@@ -820,7 +1094,7 @@ def main() -> int:
                 xsd_schema = load_xsd(args.xsd)
             except Exception as exc:
                 print(f"[ERROR] XSD schema load failed: {exc}")
-                return EXIT_USAGE
+                return _refused(_logger)
 
         # ── Collect files to process ───────────────────────────────────
         files_to_process: list[Path] = []
@@ -846,13 +1120,32 @@ def main() -> int:
                 files_to_process.extend(f for f in input_path.rglob(pattern) if f.is_file())
             files_to_process = list(dict.fromkeys(files_to_process))
 
+            # A `.txt` in the folder is a list of record URLs, as a `.txt` named on the command
+            # line is; it used to be parsed as XML and fail (atrium-project#72).
+            url_lists = [f for f in files_to_process if f.suffix.lower() == ".txt"]
+            if url_lists:
+                files_to_process = [f for f in files_to_process if f not in url_lists]
+                download_dir = args.download_dir or (out_dir / "downloaded_inputs")
+                download_dir.mkdir(parents=True, exist_ok=True)
+                for url_list in url_lists:
+                    urls = [
+                        line.strip()
+                        for line in url_list.read_text(encoding="utf-8").splitlines()
+                        if line.strip().startswith("http")
+                    ]
+                    print(f"[INFO] {url_list.name}: a list of {len(urls)} URL(s), downloaded, not read as XML.")
+                    for url in urls:
+                        local_file = fetch_xml_from_url(url, download_dir)
+                        if local_file:
+                            files_to_process.append(local_file)
+
             # `formats = xml` also matches `*.alto.xml`. In metadata mode an ALTO file
             # matches none of the XPath targets, so it used to be "translated" into an
             # unchanged copy with an empty log and counted as a success — which is how
             # both data_samples/*/xml/ folders came to hold an MTX…_en.alto.xml. ALTO
             # files are translated by ALTO mode; a directory scan in metadata mode
             # leaves them out and says so. (An explicitly named file is still processed.)
-            if not args.alto:
+            if args.mode_explicit and not args.alto:
                 alto_files = [f for f in files_to_process if f.name.lower().endswith(".alto.xml")]
                 if alto_files:
                     files_to_process = [f for f in files_to_process if f not in alto_files]
@@ -862,7 +1155,9 @@ def main() -> int:
                     )
 
         else:
-            if any(input_path.name.endswith(fmt) for fmt in allowed_formats):
+            # A file named without a mode is taken when it is XML; its root element decides how.
+            named_xml = not args.mode_explicit and input_path.name.lower().endswith(".xml")
+            if named_xml or any(input_path.name.endswith(fmt) for fmt in allowed_formats):
                 files_to_process = [input_path]
             else:
                 print(f"[WARN] Input file '{input_path.name}' does not match allowed formats: {args.formats}")
@@ -873,25 +1168,40 @@ def main() -> int:
 
         # ── Process each file ──────────────────────────────────────────
         total_inputs = len(files_to_process)
-        is_batch = input_path.is_dir() or (input_path.suffix == ".txt")
         failed_files: list[str] = []
+        detected_kinds: dict[str, str] = {}
 
         for i, file_path in enumerate(files_to_process, 1):
             print(f"\n[FILE {i}/{total_inputs}] Processing: {file_path.name}")
-            output_file = generate_output_path(file_path, out_dir, args, is_batch=is_batch)
+            file_args = _file_args(args, file_path, is_batch)
+            problem = _choose_mode(file_args, file_path, xpaths_list, detected_kinds)
+            if problem:
+                print(f"[ERROR] {file_path.name}: {problem}")
+                _logger.log_skip(str(file_path), problem)
+                failed_files.append(file_path.name)
+                continue
+            output_file = output_file_override or generate_output_path(file_path, out_dir, args, is_batch=is_batch)
 
-            success, protected = process_single_file(
-                file_path=file_path,
-                output_file=output_file,
-                args=args,
-                translator=translator,
-                identifier=identifier,
-                xpaths_list=xpaths_list,
-                _logger=_logger,
-                xsd_schema=xsd_schema,
-                lang_policy=lang_policy,
-                xsd_verdicts=xsd_verdicts,
-            )
+            try:
+                success, protected = process_single_file(
+                    file_path=file_path,
+                    output_file=output_file,
+                    args=file_args,
+                    translator=translator,
+                    identifier=identifier,
+                    xpaths_list=xpaths_list,
+                    _logger=_logger,
+                    xsd_schema=xsd_schema,
+                    lang_policy=lang_policy,
+                    name_log=True,
+                    xsd_verdicts=xsd_verdicts,
+                )
+            except ContentLimitError as exc:
+                # D13: a limit trimmed, skipped or stopped content. The job fails; what the run
+                # produced is not a result, and the paradata say so (action_status: failed).
+                print(f"[ERROR] {file_path.name}: {exc}")
+                _logger.fail(str(exc))
+                return EXIT_FAILED
 
             if not success:
                 failed_files.append(file_path.name)
@@ -909,7 +1219,7 @@ def main() -> int:
                 # use, or `vocabulary_protected_terms` cannot be joined back to a document.
                 # Same derivation as process_single_file's, baseline included — keyed on the
                 # page a document was split into, this map joins to nothing.
-                doc_name = record_doc_id(file_path, args.document_json)
+                doc_name = record_doc_id(file_path, file_args.document_json)
                 protected_by_doc[doc_name] = protected
                 if getattr(translator, "supports_glossary", False):
                     print(f"[INFO] Prompt glossary: {protected} term(s) applied in {file_path.name}")
@@ -920,9 +1230,9 @@ def main() -> int:
             # often the endpoint answered with degenerate output that had to be
             # re-requested. A steady nonzero count on a sequential run is the
             # signature of a broken replica — see eval/lindat_probe.py.
-            degenerate = getattr(translator, "degenerate_replies", None)
-            if isinstance(degenerate, int) and not isinstance(degenerate, bool):
-                degenerate_by_doc[record_doc_id(file_path, args.document_json)] = degenerate
+            degenerate = degenerate_replies(translator)
+            if degenerate is not None:
+                degenerate_by_doc[record_doc_id(file_path, file_args.document_json)] = degenerate
                 if degenerate:
                     print(
                         f"[WARN] LINDAT: {degenerate} degenerate reply(ies) re-requested in {file_path.name} "
@@ -930,30 +1240,26 @@ def main() -> int:
                         "check the endpoint with `python -m eval.lindat_probe`)."
                     )
 
-        if protected_by_doc:
-            self_cfg = getattr(_logger, "config", None)
-            if isinstance(self_cfg, dict):
-                self_cfg["vocabulary_protected_terms"] = dict(protected_by_doc)
-                self_cfg["vocabulary_protected_terms_total"] = sum(protected_by_doc.values())
-
-        if degenerate_by_doc:
-            self_cfg = getattr(_logger, "config", None)
-            if isinstance(self_cfg, dict):
-                self_cfg["lindat_degenerate_replies"] = dict(degenerate_by_doc)
-                self_cfg["lindat_degenerate_replies_total"] = sum(degenerate_by_doc.values())
-
         # The XSD verdict of every record, in one place: the per-file WARNING scrolls away in
         # a long run, and the paradata could not say whether a run's output validated.
+        self_cfg = getattr(_logger, "config", None)
+        if isinstance(self_cfg, dict):
+            self_cfg.update(
+                run_outcome_config(
+                    protected_by_doc=protected_by_doc,
+                    degenerate_by_doc=degenerate_by_doc,
+                    xsd_verdicts=xsd_verdicts if xsd_schema is not None else None,
+                    xsd_strict=bool(args.xsd_strict),
+                )
+            )
+        if detected_kinds:
+            # Which mode each file's root element chose: it shaped the output, so it is a
+            # parameter, as in the service (`detected_kind`), never a setting in `config`.
+            _logger.set_parameter("detected_kind", dict(detected_kinds))
+
         if xsd_schema is not None and xsd_verdicts:
             invalid = [(name, doc) for name, (doc, ok) in xsd_verdicts.items() if not ok]
             valid = len(xsd_verdicts) - len(invalid)
-            self_cfg = getattr(_logger, "config", None)
-            if isinstance(self_cfg, dict):
-                self_cfg["xsd_validation"] = {
-                    "valid": valid,
-                    "invalid": sorted(doc for _, doc in invalid),
-                    "strict": bool(args.xsd_strict),
-                }
             if invalid:
                 print(
                     f"[WARN] XSD: {valid}/{len(xsd_verdicts)} record(s) valid; invalid: "

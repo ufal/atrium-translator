@@ -1,13 +1,13 @@
 ---
 name: atrium-translator
-description: Translates archaeological archival XML documents - ALTO OCR pages or AMCR metadata records - between languages (Czech-centric, default target English) via the LINDAT/CUBBITT NMT service, preserving the XML structure and returning the translated document as a file. Use this skill to make digitized historical documents readable in another language after OCR and quality filtering, keeping ALTO layout or AMCR metadata fields intact.
+description: Translates the fields of AMČR metadata records that the job's XPath list names (and, for research, ALTO OCR pages) between languages (Czech-centric, default target English) via the LINDAT/CUBBITT NMT service, preserving the XML structure and returning the translated document as a file. Use this skill to give archival records their English metadata (metadata-en), keeping every tag and namespace intact.
 ---
 
 # ATRIUM Translator Skill 🌍
 
-This skill provides agent access to the **ATRIUM Translator** service -
-structure-preserving machine translation of ALTO OCR pages and AMCR metadata
-XML through the LINDAT/CUBBITT NMT API (or a configured LLM backend). It
+This skill provides agent access to the **ATRIUM Translator** service - structure-preserving machine translation
+of AMČR metadata records (the record-level job that gives a record its `metadata-en`) and, for research, ALTO OCR
+pages, through the LINDAT/CUBBITT NMT API (or a configured LLM backend). It
 follows a **server-client** design: a FastAPI server (in `service/`) performs
 the translation pipeline, and a zero-dependency client script
 (`scripts/atrium_translate.py`) is the only thing the agent calls directly.
@@ -32,10 +32,15 @@ the translation pipeline, and a zero-dependency client script
 
 ## Modes & languages 🌍
 
-| Mode                     | Input                    | What gets translated                                                                |
-|--------------------------|--------------------------|-------------------------------------------------------------------------------------|
-| ALTO (`--alto`, default) | ALTO OCR page XML        | every text line; source language detected per `TextBlock` when `--source-lang auto` |
-| Metadata (`--no-alto`)   | AMCR metadata record XML | configured free-text fields; structure and codes untouched                          |
+| Mode                      | Input                      | What gets translated                                                                         |
+|---------------------------|----------------------------|----------------------------------------------------------------------------------------------|
+| Metadata (`--metadata`)   | an AMČR metadata record    | the fields the job's XPath list names (`--xpaths`, required); structure and codes untouched  |
+| ALTO (`--alto`, research) | an ALTO OCR page           | every text line; source language detected per `TextBlock` when `--source-lang auto`          |
+
+The root element decides the mode unless one is named. The field list belongs to AMČR and comes with each job; the
+service has no default list and refuses a metadata call without one (422 `missing_xpaths`).
+`amcr-fields.example.txt` is a template of such a list, not AMČR's. ALTO translation is not part of the AMČR
+pilot.
 
 Languages: Czech-centric CUBBITT model pairs (`cs↔en` best quality; additional
 pairs such as `de`, `fr`, `pl`, `ru`, `uk` depending on the deployed LINDAT
@@ -59,39 +64,35 @@ first-run warmup.
 ### 2. Translate
 
 ```bash
-# ALTO page, autodetect source, translate to English (saves page_en.alto.xml)
-python3 scripts/atrium_translate.py small_data_samples/MTX201501307_anon.alto.xml
-
-# AMCR metadata record, Czech → English
-python3 scripts/atrium_translate.py small_data_samples/C-202000543A-DT-27.xml --no-alto --source-lang cs
-
-# Different target language, explicit output path
-python3 scripts/atrium_translate.py page.alto.xml --target-lang de -o page_de.alto.xml
+# AMČR metadata record, Czech → English, the fields of the job's list (saves C-202000543A-DT-27_en.xml)
+python3 scripts/atrium_translate.py small_data_samples/C-202000543A-DT-27.xml --xpaths amcr-fields.example.txt \
+    --source-lang cs
 
 # Translated XML to stdout (for piping)
-python3 scripts/atrium_translate.py page.alto.xml -o -
+python3 scripts/atrium_translate.py small_data_samples/C-202000543A-DT-27.xml --xpaths amcr-fields.example.txt -o -
+
+# ALTO page, for research: autodetect the source, translate to English (saves ..._en.alto.xml)
+python3 scripts/atrium_translate.py small_data_samples/MTX201501307_anon.alto.xml
 
 # Discover capabilities and limits
 python3 scripts/atrium_translate.py --info
 ```
 
-### 3. ATRIUM Document JSON accretion (optional)
+### 3. A record sent with the file (optional)
 
-Translator accretes onto an existing baseline record — it does not originate one, since
-it is never the first pipeline stage (accretion contract:
-[docs/document_schema.md](https://github.com/ufal/atrium-project/blob/test/docs/document_schema.md)
-in the hub repo):
+Since record schema 2.0 (the hub's
+[document schema](https://github.com/ufal/atrium-project/blob/test/docs/document_schema.md)) the translator writes
+nothing into a record: `translations` and `entities[].translation_en` are reserved and not in the pilot. A record
+sent with the file comes back unchanged, beside the XML in a `multipart/mixed` response; the client writes the XML to
+`-o` or the default name and the record to `--document-json-out-file`:
 
 ```bash
-python3 scripts/atrium_translate.py page.alto.xml --document-json in.document.json \
-    --document-json-out-file out.document.json
+python3 scripts/atrium_translate.py record.xml --xpaths fields.txt --document-json in.document.json \
+    --document-json-out-file out.document.json --paradata-out translate.paradata.json
 ```
 
-The server answers with a `multipart/mixed` response (one `application/xml` part, one
-`application/json` part) whenever `--document-json` is given; the client splits them
-automatically, writing the XML to `-o`/the default name and the record to
-`--document-json-out-file`. Only `translations` and `entities[].translation_en` are
-updated — every other tool's block passes through unchanged.
+The same answer carries the call's paradata (`--paradata-out`): a Process Run Crate `CreateAction` naming the input
+and the translation by SHA-512, with no field text.
 
 ### 4. Interpret output
 
@@ -103,11 +104,10 @@ path; use -o FILE to choose the path or -o - to stream to stdout.
 
 ## Agent Guidelines 🤖
 
-1. Mode discipline: pass --no-alto for AMCR metadata records - running a
-metadata file in ALTO mode (or vice versa) produces empty or mangled
-output, not an error.
-2. Keep --source-lang auto unless the user names the source language;
-detection is per-TextBlock and handles mixed-language pages.
+1. Fields: a metadata record needs the job's field list (`--xpaths`); never invent one, and never treat
+`amcr-fields.example.txt` as AMČR's list. Let the root element decide the mode unless the user names it.
+2. Keep --source-lang auto unless the user names the source language; detection runs per field of a record and per
+`TextBlock` of an ALTO page, so mixed-language input is handled.
 3. For full request/response schemas, fetch GET /openapi.json from the
 running server (Swagger UI at /docs).
 4. Exit code 2 (unreachable): start the server (bash scripts/server.sh)
@@ -120,9 +120,10 @@ reachability) and server logs; do not loop.
 first, and tell the user you did so.
 6. Validate the returned XML parses before handing it downstream; report the
 output path rather than inlining large XML into the conversation.
-7. Do not bypass the API by importing the pipeline code directly; server-side
-runs are paradata-logged (program translator-api), so translations stay
-traceable even when invoked by an agent.
+7. Do not bypass the API by importing the pipeline code directly; the service records each call as paradata
+(program `translator`, returned beside a record), so translations stay traceable even when invoked by an agent.
+8. LINDAT's terms: outputs made through LINDAT's services are not published until their terms are settled
+(atrium-project#78); say so when the user intends to publish a translation.
 
 ## Acknowledgements & Citations 🙏
 
@@ -130,4 +131,4 @@ The models and dataset are developed within the [ATRIUM](https://atrium-research
 project at ÚFAL, Charles University, with data hosted on
 [LINDAT/CLARIAH-CZ](https://lindat.cz). If you use this service for research, cite the
 repository's `CITATION.cff` and the LINDAT dataset record
-(http://hdl.handle.net/20.500.12800/1-6184).
+(https://hdl.handle.net/20.500.12800/1-6184).

@@ -1,24 +1,23 @@
 #!/usr/bin/env python3
-"""Zero-dependency client for the ATRIUM Translator API.
+"""Zero-dependency client for the ATRIUM Translator API (release 2.0.0-beta).
 
-Uploads ALTO XML pages or AMCR metadata XML files to a running instance of the
-FastAPI service in `service/api.py` and saves the translated XML the server
-returns (local server by default, remote via --base-url or the ATRIUM_TR_URL
-env variable).
+Uploads AMČR metadata records (or, for research, ALTO pages) to a running instance of the FastAPI
+service in `service/api.py` and saves the translated XML the server returns (local server by default,
+remote via --base-url or the ATRIUM_TR_URL env variable). A metadata record needs the job's field list,
+one XPath per line (--xpaths): the service has no default list and refuses a metadata call without one.
+The root element decides the mode unless --alto or --metadata names it.
 
 Only the Python 3 standard library is used - no pip installs required.
 
 Usage:
-    python3 scripts/atrium_translate.py page.alto.xml
-    python3 scripts/atrium_translate.py record.xml --no-alto --source-lang cs
-    python3 scripts/atrium_translate.py page.alto.xml --target-lang de -o out.xml
-    python3 scripts/atrium_translate.py page.alto.xml -o -          # XML to stdout
+    python3 scripts/atrium_translate.py record.xml --xpaths fields.txt --source-lang cs
+    python3 scripts/atrium_translate.py page.alto.xml --target-lang de -o out.xml   # ALTO, research use
+    python3 scripts/atrium_translate.py record.xml --xpaths fields.txt -o -          # XML to stdout
     python3 scripts/atrium_translate.py --info
 
-    # ATRIUM Document JSON accretion (docs/document_schema.md, issue #13): upload a
-    # baseline and get it back with `translations` / `entities[].translation_en` updated,
-    # delivered alongside the XML as a multipart/mixed response
-    python3 scripts/atrium_translate.py page.alto.xml --document-json in.document.json \
+    # A record sent with the file comes back unchanged (since record schema 2.0 the translator writes
+    # nothing into it), beside the XML in a multipart/mixed response
+    python3 scripts/atrium_translate.py record.xml --xpaths fields.txt --document-json in.document.json \
         --document-json-out-file out.document.json
 
 Exit codes:
@@ -51,14 +50,19 @@ RETRY_ATTEMPTS = 3
 RETRY_WAIT_S = 10
 
 
-def build_multipart(files: dict) -> tuple[bytes, str]:
-    """Encode one or more files as multipart/form-data using only the stdlib.
+def build_multipart(files: dict, fields: Optional[dict] = None) -> tuple[bytes, str]:
+    """Encode text fields and one or more files as multipart/form-data using only the stdlib.
 
-    `files` maps the form field name to a `Path` (e.g. `{"file": page.xml,
-    "document_json": baseline.json}` for the accretion contract).
+    `files` maps the form field name to a `Path` (e.g. `{"file": record.xml, "document_json": record.json}`);
+    `fields` maps a form field name to its text (e.g. `{"xpaths": "...one XPath per line..."}`).
     """
     boundary = uuid.uuid4().hex
     lines = []
+    for field_name, value in (fields or {}).items():
+        lines.append(f"--{boundary}".encode())
+        lines.append(f'Content-Disposition: form-data; name="{field_name}"'.encode())
+        lines.append(b"")
+        lines.append(str(value).encode("utf-8"))
     for field_name, file_path in files.items():
         content_type = b"Content-Type: application/json" if field_name == "document_json" else b"Content-Type: application/xml"
         lines.append(f"--{boundary}".encode())
@@ -127,18 +131,24 @@ def attachment_name(headers: dict, fallback: str) -> str:
     return match.group(1) if match else fallback
 
 
-def split_multipart_mixed(content: bytes, content_type: str) -> "dict[str, tuple[str, bytes]]":
-    """Split a `multipart/mixed` response body into {content_type: (filename, bytes)}.
+#: The parts of `/translate`'s multipart/mixed answer that are not the record (also application/json).
+LIMITS_PART = "limits_applied.json"
+PARADATA_PART = "paradata.json"
 
-    Only what `/translate`'s accretion path (§ document_json) actually produces: one
-    `application/xml` part and one `application/json` part, each with a Content-Disposition
-    filename. Returns {} if `content_type` is not multipart/mixed.
+
+def split_multipart_mixed(content: bytes, content_type: str) -> "list[tuple[str, str, bytes]]":
+    """Split a `multipart/mixed` response body into [(content_type, filename, bytes)], in order.
+
+    `/translate` answers so when a record (or the translation log) was asked for: the XML, the record,
+    the log, `limits_applied.json` and `paradata.json`, each with a Content-Disposition filename. The
+    record and the limits notes are both `application/json`, so parts are told apart by filename.
+    Returns [] if `content_type` is not multipart/mixed.
     """
     match = re.search(r'boundary="?([^";]+)"?', content_type or "")
     if not match:
-        return {}
+        return []
     boundary = ("--" + match.group(1)).encode()
-    parts = {}
+    parts = []
     for chunk in content.split(boundary)[1:-1]:
         chunk = chunk.strip(b"\r\n")
         if not chunk:
@@ -151,7 +161,7 @@ def split_multipart_mixed(content: bytes, content_type: str) -> "dict[str, tuple
                 headers[key.strip()] = value.strip()
         ctype = headers.get("Content-Type", "").split(";")[0].strip()
         fname = attachment_name(headers, fallback=f"part.{ctype.split('/')[-1]}")
-        parts[ctype] = (fname, body.rstrip(b"\r\n"))
+        parts.append((ctype, fname, body.rstrip(b"\r\n")))
     return parts
 
 
@@ -160,16 +170,17 @@ def translate_file(
     path: Path,
     source_lang: str,
     target_lang: str,
-    is_alto: bool,
+    is_alto: Optional[bool],
     document_json: Optional[Path] = None,
+    xpaths: Optional[str] = None,
 ):
-    """Upload one XML (and optional document_json baseline) to POST /translate.
+    """Upload one XML (and an optional record, and the field list) to POST /translate.
 
-    Returns (xml_bytes, server_filename, document_record_or_None).
+    Returns (xml_bytes, server_filename, record_bytes_or_None, paradata_bytes_or_None).
     """
     if path.suffix.lower() != ".xml":
         print(f"Skipping {path}: only .xml files are supported", file=sys.stderr)
-        return None, None, None
+        return None, None, None, None
     size = path.stat().st_size
     if size > MAX_UPLOAD_MB * 1024 * 1024:
         print(
@@ -177,28 +188,31 @@ def translate_file(
             "split the document first",
             file=sys.stderr,
         )
-        return None, None, None
+        return None, None, None, None
 
-    query = urllib.parse.urlencode(
-        {"source_lang": source_lang, "target_lang": target_lang, "is_alto": str(is_alto).lower()}
-    )
+    params = {"source_lang": source_lang, "target_lang": target_lang}
+    if is_alto is not None:  # unset: the root element decides
+        params["is_alto"] = str(is_alto).lower()
+    query = urllib.parse.urlencode(params)
     files = {"file": path}
     if document_json is not None:
         files["document_json"] = document_json
-    body, content_type = build_multipart(files)
+    body, content_type = build_multipart(files, {"xpaths": xpaths} if xpaths else None)
     content, headers = http_request(f"{base_url}/translate?{query}", data=body, content_type=content_type)
 
     response_type = headers.get("Content-Type") or headers.get("content-type") or ""
     if response_type.startswith("multipart/mixed"):
         parts = split_multipart_mixed(content, response_type)
-        xml_name, xml_bytes = parts.get("application/xml", (None, None))
-        _, json_bytes = parts.get("application/json", (None, None))
+        xml_name, xml_bytes = next(((n, b) for t, n, b in parts if t == "application/xml"), (None, None))
+        record = next(
+            (b for t, n, b in parts if t == "application/json" and n not in (LIMITS_PART, PARADATA_PART)), None
+        )
+        paradata = next((b for t, n, b in parts if n == PARADATA_PART), None)
         fallback = f"{path.stem}_{target_lang}{path.suffix}"
-        record = json.loads(json_bytes.decode("utf-8")) if json_bytes else None
-        return xml_bytes, (xml_name or fallback), record
+        return xml_bytes, (xml_name or fallback), record, paradata
 
     fallback = f"{path.stem}_{target_lang}{path.suffix}"
-    return content, attachment_name(headers, fallback), None
+    return content, attachment_name(headers, fallback), None, None
 
 
 class UsageParser(argparse.ArgumentParser):
@@ -212,7 +226,7 @@ class UsageParser(argparse.ArgumentParser):
 
 def main() -> None:
     parser = UsageParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("files", nargs="*", help="ALTO XML page(s) or AMCR metadata XML file(s) to translate")
+    parser.add_argument("files", nargs="*", help="AMČR metadata record(s), or ALTO page(s) for research, to translate")
     parser.add_argument(
         "--base-url", default=DEFAULT_BASE_URL, help=f"API base URL (default: {DEFAULT_BASE_URL}, env: ATRIUM_TR_URL)"
     )
@@ -222,10 +236,22 @@ def main() -> None:
     parser.add_argument("--target-lang", default="en", help="target language ISO code (default: en)")
     alto_group = parser.add_mutually_exclusive_group()
     alto_group.add_argument(
-        "--alto", dest="alto", action="store_true", default=True, help="treat input as ALTO XML (default)"
+        "--alto", dest="alto", action="store_const", const=True, default=None, help="treat input as ALTO (research use)"
     )
     alto_group.add_argument(
-        "--no-alto", dest="alto", action="store_false", help="treat input as AMCR metadata XML instead"
+        "--metadata",
+        "--no-alto",
+        dest="alto",
+        action="store_const",
+        const=False,
+        help="treat input as a metadata record (default: the root element decides)",
+    )
+    parser.add_argument(
+        "--xpaths",
+        type=Path,
+        metavar="FILE",
+        help="the job's field list for a metadata record: one XPath per line (AMČR sends its own; the service has "
+        "no default list and refuses a metadata call without one)",
     )
     parser.add_argument(
         "-o",
@@ -239,14 +265,20 @@ def main() -> None:
     parser.add_argument(
         "--document-json",
         metavar="PATH",
-        help="baseline ATRIUM Document JSON to accrete this tool's translations/entities[].translation_en "
-        "onto (docs/document_schema.md); requires exactly one input file",
+        help="a record sent with the file; it comes back unchanged (record schema 2.0: the translator writes "
+        "nothing into it); requires exactly one input file",
     )
     parser.add_argument(
         "--document-json-out-file",
         metavar="PATH",
         help="save the returned document_json record to PATH (default: next to the XML output, "
         "using the server-proposed name)",
+    )
+    parser.add_argument(
+        "--paradata-out",
+        metavar="PATH",
+        help="save the call's paradata (its Process Run Crate CreateAction) to PATH; the service returns them "
+        "beside a record, so this requires --document-json",
     )
     args = parser.parse_args()
 
@@ -271,7 +303,17 @@ def main() -> None:
             print(f"--document-json file not found: {document_json_path}", file=sys.stderr)
             sys.exit(1)
     if args.document_json_out_file and document_json_path is None:
-        parser.error("--document-json-out-file requires --document-json (translator accretes, it does not originate)")
+        parser.error("--document-json-out-file requires --document-json (the translator returns a record only when sent one)")
+    if args.paradata_out and document_json_path is None:
+        parser.error("--paradata-out requires --document-json (the paradata come back beside the record)")
+    if args.alto is False and args.xpaths is None:
+        parser.error("--metadata needs --xpaths: the field list comes with each job")
+    xpaths_text = None
+    if args.xpaths is not None:
+        if not args.xpaths.is_file():
+            print(f"--xpaths file not found: {args.xpaths}", file=sys.stderr)
+            sys.exit(1)
+        xpaths_text = args.xpaths.read_text(encoding="utf-8")
 
     paths = [Path(f) for f in args.files]
     missing = [p for p in paths if not p.is_file()]
@@ -281,13 +323,14 @@ def main() -> None:
 
     produced = 0
     for path in paths:
-        content, out_name, record = translate_file(
+        content, out_name, record, paradata = translate_file(
             base_url,
             path,
             source_lang=args.source_lang,
             target_lang=args.target_lang,
             is_alto=args.alto,
             document_json=document_json_path,
+            xpaths=xpaths_text,
         )
         if content is None:
             continue
@@ -301,8 +344,11 @@ def main() -> None:
             record_path = Path(args.document_json_out_file) if args.document_json_out_file else Path(
                 f"{path.stem}.document.json"
             )
-            record_path.write_text(json.dumps(record, indent=2), encoding="utf-8")
+            record_path.write_bytes(record)  # as returned: the record's bytes, and so its SHA-512, are kept
             print(f"Document JSON record written to {record_path}")
+        if args.paradata_out and paradata is not None:
+            Path(args.paradata_out).write_bytes(paradata)
+            print(f"Paradata written to {args.paradata_out}")
         produced += 1
 
     if not produced:

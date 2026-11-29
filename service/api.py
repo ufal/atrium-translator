@@ -40,7 +40,17 @@ import atrium_rocrate
 from atrium_document import canonical_doc_id
 from atrium_limits import LimitExceeded, LimitNotes
 from atrium_paradata import ParadataLogger
-from main import log_backend_components, process_single_file, record_doc_id
+from main import (
+    build_run_config,
+    degenerate_replies,
+    log_backend_components,
+    process_single_file,
+    record_doc_id,
+    run_input_files,
+    run_outcome_config,
+    translated_filename,
+    xsd_error_text,
+)
 from processors.backend import get_backend
 from processors.identifier import LanguageIdentifier
 from processors.language import (
@@ -49,10 +59,15 @@ from processors.language import (
     language_pair_problem,
     normalise_lang_code,
 )
-from processors.translator import resolve_translation_url
 from processors.vocab import load_vocabulary_records
-from tool_limits import LIMITS, MAX_UPLOAD, TRANSLATION_CHUNK_CHARS, max_request_mb
-from utils import DEFAULT_OUTPUT_MODE, normalize_output_mode
+from tool_limits import LIMITS, MAX_UPLOAD, max_request_mb
+from utils import (
+    DEFAULT_OUTPUT_MODE,
+    XML_KIND_ALTO,
+    load_xsd,
+    normalize_output_mode,
+    xml_kind,
+)
 
 # Shared ATRIUM meta-contract helpers (§4). Byte-identical across every service,
 # enforced by para-drift.reusable.yml.
@@ -131,6 +146,8 @@ _MIB = 1024 * 1024
 #: Response header carrying the limits-applied summary (atrium-project#53);
 #: atrium_service.EXPOSED_HEADERS lets a browser read it.
 LIMITS_HEADER = "X-Atrium-Limits-Applied"
+#: Response header with the XSD verdict of a metadata translation, when XSD_PATH is set.
+XSD_HEADER = "X-Atrium-Xsd-Valid"
 
 #: What /translate reads (§4.4 `accepted` of its 415): an XML file, by its name.
 ACCEPTED_SUFFIXES = [".xml"]
@@ -160,14 +177,34 @@ class TranslateResponse(BaseModel):
     document_json: Optional[AtriumDocument] = Field(
         None,
         description=(
-            "Only when a record was sent as `document_json`: the record with the translator's `translations` "
-            "block and `derived_from.translated_xml` added."
+            "When a record was sent as `document_json`: that record, unchanged. The translator writes nothing into "
+            "the record (record schema 2.0, atrium-project#84)."
         ),
     )
+    document_json_schema_error: Optional[str] = Field(
+        None,
+        description="Only when the returned record does not validate: the schema error (the sent record's).",
+    )
+    log_filename: Optional[str] = Field(
+        None, description="With `include_log=true`: the log's file name, as the command line writes it."
+    )
+    log_csv: Optional[str] = Field(
+        None,
+        description=(
+            "With `include_log=true`: the translation log (`file, page_num, line_num, text_<src>, text_<tgt>, "
+            "status`), the `<doc>_log.csv` of the command line, as CSV text."
+        ),
+    )
+    xsd_valid: Optional[bool] = Field(
+        None,
+        description="Only for a metadata record when the deployment sets `XSD_PATH`: whether the translation validates.",
+    )
+    xsd_errors: Optional[str] = Field(None, description="When `xsd_valid` is false: the validator's messages.")
     paradata: Optional[CreateAction] = Field(
         description=(
-            "The call's provenance: its Process Run Crate `CreateAction` (atrium-project#71), whose `@id` is the "
-            "`run_uuid` stamped into `document_json`."
+            "The call's paradata: its Process Run Crate `CreateAction` (paradata 3.0, atrium-project#84). For a "
+            "metadata record, `object` is `metadata` and `result` is `metadata-en`, each by SHA-512; the field list "
+            "and the language pair are parameters."
         ),
     )
 
@@ -181,12 +218,23 @@ class VocabularyInfo(BaseModel):
     sha256: str = Field(description="sha256 of the CSV, to tell two vocabularies apart.")
 
 
+class XsdInfo(BaseModel):
+    """The XML Schema metadata translations are validated against (`XSD_PATH`)."""
+
+    file: str = Field(description="The schema's file name (not its path on the host).")
+    sha256: str = Field(description="sha256 of the schema file.")
+    strict_default: bool = Field(description="`XSD_STRICT`: whether an invalid translation is refused by default.")
+
+
 class TranslatorInfo(InfoBase):
     """`/info` of atrium-translator."""
 
     supported_formats: List[str] = Field(description="The kinds of XML `/translate` reads.")
     vocabulary: Optional[VocabularyInfo] = Field(
         None, description="The vocabulary `/translate` applies, or null when `VOCABULARY_PATH` is unset."
+    )
+    xsd: Optional[XsdInfo] = Field(
+        None, description="The schema metadata translations are validated against, or null when `XSD_PATH` is unset."
     )
 
 
@@ -276,24 +324,61 @@ models = {}
 _state = ServiceState()
 
 
-#: Where the metadata-mode XPath targets come from. The batch CLI reads the same
-#: list from config.txt's `fields =` key (main.py:345-346); the service reads an env
-#: var instead, because the service's whole config surface is environment-based
-#: (12-factor III) and config.txt is a CLI-local artifact. `COPY . .` in the
-#: Dockerfile already ships amcr-fields.txt to /app, so the default resolves inside
-#: the published image with nothing to mount.
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-AMCR_FIELDS_PATH = os.getenv("AMCR_FIELDS_PATH", "amcr-fields.txt")
 #: The vocabulary CSV /translate applies (translator#4); empty: none, as before.
 VOCABULARY_PATH = os.getenv("VOCABULARY_PATH", "")
+#: A local XML Schema that metadata translations are validated against, loaded once at startup
+#: (atrium-project#72, the command line's --xsd); empty: no validation, as before. A deployment
+#: file, not a request field: a URL from a request would let a caller make the service fetch.
+XSD_PATH = os.getenv("XSD_PATH", "")
+
+
+def _xsd_strict_default() -> bool:
+    """`XSD_STRICT`, the command line's own default for --xsd-strict: refuse an invalid translation."""
+    return os.environ.get("XSD_STRICT", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _xsd_path(path_value: str) -> Path:
+    """The local file ``XSD_PATH`` names, as ``_resolve_xsd`` finds it."""
+    candidate = Path(path_value.strip())
+    return candidate if candidate.is_absolute() else _REPO_ROOT / candidate
+
+
+def _resolve_xsd(path_value: str):
+    """The schema ``XSD_PATH`` names, compiled: ``(schema, /info entry)``, or ``(None, None)`` when unset.
+
+    As strict as ``VOCABULARY_PATH``: a schema someone set and that silently does not apply would
+    let invalid records through, so one that cannot be read or compiled stops the service at
+    startup, with the fix in the message.
+    """
+    if not path_value or not path_value.strip():
+        return None, None
+    candidate = Path(path_value.strip())
+    if not candidate.is_absolute():
+        candidate = _REPO_ROOT / candidate
+    if not candidate.is_file():
+        raise RuntimeError(
+            f"XSD_PATH={path_value!r} does not resolve to a file (looked at {candidate}). Point it at a local "
+            "XML Schema, or unset it to translate without validation."
+        )
+    try:
+        schema = load_xsd(str(candidate))
+    except Exception as exc:
+        raise RuntimeError(f"XSD_PATH={path_value!r} ({candidate}) cannot be compiled: {exc}") from exc
+    info = {
+        "file": candidate.name,
+        "sha256": hashlib.sha256(candidate.read_bytes()).hexdigest(),
+        "strict_default": _xsd_strict_default(),
+    }
+    return schema, info
 
 
 def _resolve_vocabulary(path_value: str) -> tuple[Optional[Path], Optional[dict]]:
     """The vocabulary ``VOCABULARY_PATH`` names, checked: ``(path, /info entry)``, or ``(None, None)`` when unset.
 
-    Stricter than ``AMCR_FIELDS_PATH`` on purpose. A missing XPath file only refuses metadata
-    requests, each with a 422 that says why; a vocabulary someone set and that is silently
-    not applied would change every translation without a trace. So a value that does not
+    Stricter than a missing field list on purpose. A metadata request without one is refused
+    with a 422 that says why; a vocabulary someone set and that is silently not applied would
+    change every translation without a trace. So a value that does not
     name a usable CSV stops the service at startup, with the fix in the message.
     """
     if not path_value or not path_value.strip():
@@ -321,12 +406,12 @@ def _resolve_vocabulary(path_value: str) -> tuple[Optional[Path], Optional[dict]
     return candidate, info
 
 
-def _as_bool(raw, *, default: bool) -> bool:
+def _as_bool(raw, *, default: bool, field: str = "") -> bool:
     """Parse a query-string boolean the way FastAPI parses a form one.
 
-    Kept deliberately narrow: anything unrecognised falls back to *default* rather
-    than raising, so a typo in a query string cannot 500 a request that would
-    otherwise have run in the default mode.
+    Unset is *default*. A value that is not a boolean is refused with 422, as the same
+    value in the form is: it used to fall back to *default*, so `?is_alto=ture` translated
+    a metadata record as ALTO (atrium-project#72).
     """
     if raw is None:
         return default
@@ -335,30 +420,14 @@ def _as_bool(raw, *, default: bool) -> bool:
         return True
     if value in ("0", "false", "no", "off"):
         return False
-    return default
+    raise HTTPException(status_code=422, detail=f"{field or 'The query value'} must be true or false, not {raw!r}.")
 
 
-def _load_xpaths(path_value: str) -> list[str]:
-    """Parse the XPath targets file, using the same rule as the CLI.
-
-    Returns [] and logs rather than raising when the file is missing: the API image
-    also serves ALTO mode, which needs no XPaths at all, so an absent file must not
-    crash-loop a pod that is about to do perfectly valid work. Metadata requests are
-    refused individually instead — see `translate_document`.
-    """
-    candidate = Path(path_value)
-    if not candidate.is_absolute():
-        candidate = _REPO_ROOT / candidate
-    if not candidate.is_file():
-        logger.warning(
-            "AMCR_FIELDS_PATH=%r does not resolve to a file (looked at %s); "
-            "metadata-mode /translate requests will be refused.",
-            path_value,
-            candidate,
-        )
-        return []
-    with open(candidate, "r", encoding="utf-8") as fh:
-        return [line.strip() for line in fh if line.strip() and not line.startswith("#")]
+def _parse_xpaths(value: Optional[str]) -> list[str]:
+    """The request's field list: one XPath per line, as the command line's --xpaths file holds
+    them (blank lines and lines starting with `#` are left out). The list comes with each job
+    (D34): AMČR passes its own (aiscr-webamcr#3570), and the service has no default."""
+    return [line.strip() for line in (value or "").splitlines() if line.strip() and not line.strip().startswith("#")]
 
 
 @asynccontextmanager
@@ -370,6 +439,9 @@ async def lifespan(app: FastAPI):
     logger.info("Warming up translation backend (%s)", backend or "lindat")
     # The vocabulary first: a VOCABULARY_PATH that names no usable CSV stops the service here.
     vocab_path, models["vocabulary_info"] = _resolve_vocabulary(VOCABULARY_PATH)
+    # The paradata name the same file by its file name and SHA-512, as an input entry
+    # (atrium-project#84 decisions 1, 2); /info keeps its SHA-256.
+    models["vocabulary_path"] = vocab_path
     if vocab_path is not None:
         logger.info("Applying the vocabulary %s (%d terms)", vocab_path, models["vocabulary_info"]["terms"])
     models["translator"] = get_backend(backend, vocab_path=str(vocab_path) if vocab_path else None)
@@ -380,13 +452,11 @@ async def lifespan(app: FastAPI):
         logger.info("Loading the %s model", getattr(models["translator"], "name", backend))
         warm()
     models["identifier"] = LanguageIdentifier()
-    # Metadata-mode XPath targets, read once here rather than per request — the same
-    # warm-cache treatment the backend and identifier get. Before this existed the
-    # endpoint passed a hard-coded empty list to process_single_file, so every
-    # `is_alto=false` upload came back HTTP 200 with the document untranslated
-    # (issue #46).
-    models["xpaths_list"] = _load_xpaths(AMCR_FIELDS_PATH)
-    logger.info("Loaded %d metadata XPath target(s) from %r", len(models["xpaths_list"]), AMCR_FIELDS_PATH)
+    # The schema metadata translations are validated against: compiled once, as the CLI's --xsd is.
+    models["xsd_schema"], models["xsd_info"] = _resolve_xsd(XSD_PATH)
+    models["xsd_path"] = _xsd_path(XSD_PATH) if models["xsd_schema"] is not None else None
+    if models["xsd_schema"] is not None:
+        logger.info("Validating metadata translations against %s", models["xsd_info"]["file"])
     _state.warm = True
     # issue #55: composes with the warmup above rather than replacing it. Flips /ready to
     # 503 on SIGTERM and — the reason ordering matters here — waits for in-flight requests
@@ -538,17 +608,31 @@ async def verify_content_type(request: Request):
 )
 async def translate_document(
     request: Request,
-    file: UploadFile = File(..., description="The XML to translate: ALTO XML, or AMČR metadata XML (`is_alto=false`)."),
+    file: UploadFile = File(
+        ...,
+        description=(
+            "The XML to translate, its name ending in `.xml`: an ALTO page, or a metadata record such as AMČR's. Its root "
+            "element decides which, unless `is_alto` is sent."
+        ),
+    ),
     document_json: UploadFile = File(
         None,
         description=(
-            "Optional baseline ATRIUM Document JSON (accretion model), or an AMČR seed (`doc_id`, `source`). When "
-            "given, the record comes back with the translator's `translations` block added: as the second part of "
-            "the multipart/mixed response, or as `document_json` with `response_format=json`. A record that does "
-            "not validate against atrium_document.schema.json is still accepted (rule 6); one that cannot be "
-            "opened is refused (422 `invalid_record`). An empty part counts as none."
+            "Optional ATRIUM document record, or an AMČR seed (`doc_id`, `source`): its `doc_id` names the outputs. "
+            "Since record schema 2.0 (atrium-project#84) the translator writes nothing into it: it comes back "
+            "unchanged, as the second part of the multipart/mixed response, or as `document_json` with "
+            "`response_format=json`. One that cannot be opened is refused (422 `invalid_record`). An empty part "
+            "counts as none."
         ),
         json_schema_extra={"contentMediaType": "application/json"},
+    ),
+    xpaths: Optional[str] = Form(
+        None,
+        description=(
+            "For a metadata record, required: the fields to translate, one XPath per line (AMČR's list, "
+            "aiscr-webamcr#3570). The service has no default list; a metadata record without one is refused "
+            "(422). Ignored for ALTO."
+        ),
     ),
     # Declared as Form(None) and resolved against the query string below, because
     # callers are genuinely split and both shapes must keep working.
@@ -566,7 +650,42 @@ async def translate_document(
         None, description="The target language; `en` by default. Also read from the query."
     ),
     is_alto: Optional[bool] = Form(
-        None, description="`true` (the default): ALTO XML; `false`: AMČR metadata XML. Also read from the query."
+        None,
+        description=(
+            "`true`: ALTO XML; `false`: AMČR metadata XML. Unset (since v1.6.0-beta): the upload's root element "
+            "decides, `alto` or any other. Until then unset meant `true`, so a metadata record sent without it came "
+            "back untranslated. Also read from the query."
+        ),
+    ),
+    fast_align: Optional[bool] = Form(
+        None,
+        description=(
+            "ALTO only: distribute a block's translation over its lines by word counts instead of translating each "
+            "line as an anchor (the command line's --fast-align): far fewer calls, coarser line splits. Default "
+            "false. Also read from the query."
+        ),
+    ),
+    xsd_strict: Optional[bool] = Form(
+        None,
+        description=(
+            "With `XSD_PATH` set, for a metadata record: `true` refuses a translation that does not validate (422), "
+            "`false` returns it with `xsd_valid: false`. Default: the `XSD_STRICT` setting. Also read from the query."
+        ),
+    ),
+    include_log: Optional[bool] = Form(
+        None,
+        description=(
+            "`true`: also return the translation log, the command line's `<doc>_log.csv` (`log_csv` with "
+            "`response_format=json`, else a part of the multipart/mixed answer). Default false. Also read from "
+            "the query."
+        ),
+    ),
+    include_record: Optional[bool] = Form(
+        None,
+        description=(
+            "Kept for compatibility. Since record schema 2.0 the translator writes no record, so a record comes back "
+            "only when `document_json` was sent. Also read from the query."
+        ),
     ),
     # An open string, not an enum: any case is accepted, and an unknown value falls back to
     # the default with a warning (utils.normalize_output_mode) — an enum would refuse input
@@ -580,9 +699,9 @@ async def translate_document(
     response_format: Optional[ResponseFormat] = Form(
         None,
         description=(
-            "`xml` (the default): the translated XML, or multipart/mixed when a record was sent. `json`: one "
-            "`TranslateResponse` object with the XML as text and the record as `document_json`. Also read from "
-            "the query."
+            "`xml` (the default): the translated XML, or multipart/mixed when a record was sent or `include_record` "
+            "or `include_log` is true. `json`: one `TranslateResponse` object with the XML as text, the record as "
+            "`document_json` and the log as `log_csv`. Also read from the query."
         ),
     ),
 ):
@@ -595,8 +714,16 @@ async def translate_document(
         source_lang = normalise_lang_code(source_lang) or source_lang
     target_lang = normalise_lang_code(target_lang) or target_lang
     _refuse_untranslatable_pair(source_lang, target_lang)
-    if is_alto is None:
-        is_alto = _as_bool(qp.get("is_alto"), default=True)
+    if is_alto is None and qp.get("is_alto") is not None:
+        is_alto = _as_bool(qp.get("is_alto"), default=True, field="is_alto")
+    if fast_align is None:
+        fast_align = _as_bool(qp.get("fast_align"), default=False, field="fast_align")
+    if xsd_strict is None:
+        xsd_strict = _as_bool(qp.get("xsd_strict"), default=_xsd_strict_default(), field="xsd_strict")
+    if include_log is None:
+        include_log = _as_bool(qp.get("include_log"), default=False, field="include_log")
+    if include_record is None:
+        include_record = _as_bool(qp.get("include_record"), default=False, field="include_record")
     # The form field is validated by its enum; the query value is checked here, so both
     # sources refuse an unknown format alike (422) rather than falling back silently.
     response_format = response_format or qp.get("response_format") or "xml"
@@ -627,24 +754,39 @@ async def translate_document(
             accepted=ACCEPTED_SUFFIXES,
         )
 
-    # Metadata mode with no XPath targets cannot translate anything. It used to
-    # return 200 and an unchanged document, which is the worst possible answer: the
-    # caller has no way to tell a successful no-op from a successful translation.
-    # Refuse explicitly instead (issue #46).
-    xpaths_list = models.get("xpaths_list") or []
-    if not is_alto and not xpaths_list:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "Metadata mode requires XPath targets, and none are configured. "
-                f"Set AMCR_FIELDS_PATH (currently {AMCR_FIELDS_PATH!r}) to a readable "
-                "file listing one XPath per line, or send is_alto=true for ALTO input."
-            ),
-        )
-
     _reject_oversized_envelope(request)  # also in the middleware above; kept for direct calls
     upload_mb = MAX_UPLOAD.get()
     content = await read_upload_bounded(file, upload_mb, "File")
+
+    # Unset is_alto: the root element decides, with the function the command line uses when no
+    # mode flag is given (utils.xml_kind, atrium-project#72). Unset used to mean ALTO, so an AMČR
+    # record sent without the field came back 200 and untranslated.
+    detected_kind = None
+    if is_alto is None:
+        try:
+            detected_kind = xml_kind(content)
+        except ValueError as exc:
+            raise AtriumHTTPError(
+                422,
+                f"The upload is not well-formed XML, so its kind cannot be told: {exc}",
+                reason=None,
+                cause="malformed_xml",
+            ) from exc
+        is_alto = detected_kind == XML_KIND_ALTO
+
+    # Metadata mode with no XPath targets cannot translate anything. It used to
+    # return 200 and an unchanged document, which is the worst possible answer: the
+    # caller has no way to tell a successful no-op from a successful translation.
+    # Refuse explicitly instead (issue #46). The list comes with the request (D34).
+    xpaths_list = _parse_xpaths(xpaths)
+    if not is_alto and not xpaths_list:
+        raise AtriumHTTPError(
+            422,
+            "A metadata record needs the fields to translate: send `xpaths`, one XPath per line "
+            "(the service has no default list), or is_alto=true for ALTO input.",
+            reason=None,
+            cause="missing_xpaths",
+        )
 
     # The record, read and opened before any translation, so one that cannot be opened is
     # refused up front (422 `invalid_record`, atrium-project#32 round 2): it used to reach
@@ -696,7 +838,7 @@ async def translate_document(
         # the args Namespace and the paradata config below.
         #
         # `backend=` is not optional: process_single_file() passes `args.backend` down to
-        # process_alto_xml/process_metadata_xml, which stamp it into `translations.backend`.
+        # process_alto_xml/process_metadata_xml, which record it among the translation's facts.
         # Without the field, the very first REAL request raised AttributeError inside
         # process_single_file's catch-all, which logged a skip and returned success=False —
         # so the endpoint answered 500 for every upload. Nothing in CI could see it: all
@@ -704,89 +846,77 @@ async def translate_document(
         # ship (atrium-project#10 review pass; found while landing D3/D4).
         backend_name = models["translator"].name
 
+        xsd_schema = models.get("xsd_schema") if not is_alto else None
+        xsd_info = models.get("xsd_info") or {}
         args = argparse.Namespace(
             source_lang=source_lang,
             target_lang=target_lang,
             alto=is_alto,
-            fast_align=False,
-            xsd=None,
+            fast_align=fast_align,
+            xsd=xsd_info.get("file") if xsd_schema is not None else None,
+            xsd_strict=bool(xsd_strict) if xsd_schema is not None else False,
             document_json=doc_json_path,
             document_json_out=doc_json_out_path,
             backend=backend_name,
             output_mode=effective_output_mode,
         )
 
-        # ALTO vs standard XML naming preservation
-        if input_path.name.endswith(".alto.xml"):
-            out_filename = f"{input_path.name[: -len('.alto.xml')]}_{target_lang}.alto.xml"
-        else:
-            out_filename = f"{input_path.stem}_{target_lang}{input_path.suffix}"
-
+        # The same name the command line gives the translated file (main.translated_filename).
+        out_filename = translated_filename(input_path.name, target_lang)
         output_path = output_dir / out_filename
 
-        para_config = {
-            "source_lang": source_lang,
-            "target_lang": target_lang,
-            "mode": "alto" if is_alto else "metadata",
-            "output_mode": effective_output_mode,
-            "chunk_limit": TRANSLATION_CHUNK_CHARS.get(),
-            "translation_backend": backend_name,
-        }
-        # The source-language policy in force (processors/language.py) — the same keys
-        # the CLI records, so a /translate run and a batch run are comparable. The
-        # accepted-language set is derived from the backend that actually warmed up.
-        para_config.update(
-            SourceLanguagePolicy.from_env(
-                allowed=allowed_source_languages(models["translator"], target_lang)
-            ).describe()
+        # The run's parameters through the command line's builder (atrium-project#72): the same
+        # keys in both records. The endpoint or model is read off the backend that warmed up —
+        # the object that issues the requests — and the accepted source languages are that
+        # backend's, so a /translate run and a batch run are comparable.
+        vocabulary_info = models.get("vocabulary_info") or {}
+        para_config = build_run_config(
+            backend_name=backend_name,
+            translator=models["translator"],
+            source_lang=source_lang,
+            target_lang=target_lang,
+            mode="detect" if detected_kind else ("alto" if is_alto else "metadata"),
+            output_mode=effective_output_mode,
+            allowed_languages=allowed_source_languages(models["translator"], target_lang),
+            formats="xml",
+            xsd=args.xsd or "",
+            xsd_strict=bool(xsd_strict) if xsd_schema is not None else False,
+            fast_align=fast_align,
         )
-        # Only record the translation endpoint when the active backend is
-        # actually lindat — avoids misrepresenting LLM / CT2 runs (M1) — and
-        # record the endpoint the warmed backend will ACTUALLY call rather than
-        # a literal (atrium-project#63). Now that the host is configurable, a
-        # repeated literal would eventually name somewhere the request never
-        # went, and paradata is this project's provenance claim: a record that
-        # is confidently wrong is a data-integrity defect, not a cosmetic one.
-        #
-        # Read off the live instance first — it is the same object that issues
-        # the requests, so the two cannot diverge. resolve_translation_url()
-        # covers a backend that exposes no base_url (a test double), and returns
-        # what the real backend would have resolved. The trailing slash keeps
-        # the shape this field has carried since it was introduced.
-        if backend_name == "lindat":
-            effective_url = getattr(models["translator"], "base_url", None)
-            if not isinstance(effective_url, str) or not effective_url.strip():
-                effective_url = resolve_translation_url()
-            para_config["translation_api"] = effective_url.rstrip("/") + "/"
-        else:
-            # Which model translated (ct2: CT2_*; openai_compatible: LLM_MODEL, provider, host).
-            describe = getattr(models["translator"], "describe", None)
-            details = describe() if callable(describe) else None
-            if isinstance(details, dict):
-                para_config.update(details)
-        vocabulary_info = models.get("vocabulary_info")
-        if vocabulary_info:
-            para_config["vocabulary"] = vocabulary_info["file"]
-            para_config["vocabulary_sha256"] = vocabulary_info["sha256"]
 
-        # The call's paradata (atrium-project#71). paradata_dir=None: a service writes no
-        # paradata file; the run goes back as the response's `paradata`, and its run_id /
-        # run_uuid stamp the record. config_dir: para_config.txt sits at the repo root, found
-        # from here rather than from whatever the working directory happens to be.
+        # The call's paradata (paradata 3.0, atrium-project#84). paradata_dir=None: a service
+        # writes no paradata file; the run goes back as the response's `paradata`. config_dir:
+        # para_config.txt sits at the repo root, found from here rather than from whatever the
+        # working directory happens to be.
         with ParadataLogger(
-            program="translator-api",
+            program="translator",
             config=para_config,
             paradata_dir=None,
             output_types=["xml", "csv", "json"],
             config_dir=_PARA_CONFIG_DIR,
         ) as logger:
+            # The vocabulary and the XSD this call used, by file name and SHA-512 (decisions 1, 2).
+            logger.add_input_files(
+                *run_input_files(
+                    vocabulary=models.get("vocabulary_path") if vocabulary_info else None,
+                    xsd=models.get("xsd_path") if xsd_schema is not None else None,
+                )
+            )
+            if not is_alto:
+                # The field list shaped the translation (D34): a parameter, never field text.
+                logger.set_parameter("xpaths", xpaths_list)
+            if detected_kind:
+                # Which mode the root element chose, a parameter as on the command line.
+                logger.set_parameter("detected_kind", {canonical_doc_id(input_path): detected_kind})
             # Off the event loop (issue #55): process_single_file() chunks the document
             # and issues one RETRIED, blocking HTTP call to LINDAT per chunk — a single
             # request can legitimately run for minutes. Called inline in an `async def`
             # it held the ONLY event loop for that whole time, so uvicorn's SIGTERM
             # handler (an event-loop callback) could not run at all and
             # --timeout-graceful-shutdown had nothing to measure.
-            success, _ = await asyncio.to_thread(
+            xsd_verdicts: Dict[str, Any] = {}
+            strict_errors: Dict[str, str] = {}
+            success, protected = await asyncio.to_thread(
                 process_single_file,
                 file_path=input_path,
                 output_file=output_path,
@@ -795,21 +925,57 @@ async def translate_document(
                 identifier=models["identifier"] if source_lang == "auto" else None,
                 xpaths_list=xpaths_list,
                 _logger=logger,
+                xsd_schema=xsd_schema,
+                xsd_verdicts=xsd_verdicts,
+                xsd_errors=strict_errors,
             )
 
-            # API-path paradata component logging (the same helper as main.py, M1).
-            # process_single_file() already logged them before the returned record
-            # took its licence block; this keeps the run's own paradata complete.
+            # API-path paradata component logging (the same helper as main.py, M1);
+            # process_single_file() already logged them, so this is a no-op kept for safety.
             if success:
                 log_backend_components(models["translator"], logger, detected=source_lang == "auto")
+
+            # The keys the command line adds once a document is done (main.run_outcome_config).
+            run_config = getattr(logger, "config", None)
+            if isinstance(run_config, dict):
+                doc_key = record_doc_id(input_path, doc_json_path)
+                degenerate = degenerate_replies(models["translator"])
+                run_config.update(
+                    run_outcome_config(
+                        protected_by_doc={doc_key: protected}
+                        if getattr(models["translator"], "vocabulary", None)
+                        else None,
+                        degenerate_by_doc={doc_key: degenerate} if degenerate is not None else None,
+                        xsd_verdicts=xsd_verdicts if xsd_schema is not None else None,
+                        xsd_strict=bool(xsd_strict),
+                    )
+                )
 
         # The limits that shaped this translation without refusing it (atrium-project#53):
         # recorded in the run's paradata by process_single_file, and echoed to the caller below
         # on their own, since a bare XML answer carries no paradata.
         limit_notes = LimitNotes(logger.limits_applied)
 
+        # A strict XSD failure: process_single_file kept nothing (the command line's rule, D13),
+        # and the call answers 422 with the validator's messages.
+        if strict_errors:
+            raise AtriumHTTPError(
+                422,
+                f"The translation does not validate against {xsd_info.get('file')}: "
+                f"{next(iter(strict_errors.values()))}",
+                reason=None,
+                cause="xsd_validation_failed",
+            )
         if not success:
             raise HTTPException(status_code=500, detail="Translation processing failed.")
+
+        # The XSD verdict, as the command line reports it (--xsd).
+        xsd_valid = None
+        xsd_errors = None
+        if xsd_schema is not None and xsd_verdicts:
+            xsd_valid = bool(next(iter(xsd_verdicts.values()))[1])
+            if not xsd_valid:
+                xsd_errors = _xsd_errors(output_path, xsd_schema)
 
         # C1: read into memory while the TemporaryDirectory is still open.
         # FileResponse streams lazily *after* the context exits, so the tmpdir
@@ -819,17 +985,25 @@ async def translate_document(
             xml_bytes = fh.read()
 
         json_bytes = None
-        # Only attach the multipart JSON response if the client opted into the flow
-        if baseline_bytes is not None and doc_json_out_path.exists():
+        # The record goes back when one was sent, unchanged: the translator writes nothing into
+        # it (record schema 2.0).
+        if (baseline_bytes is not None or include_record) and doc_json_out_path.exists():
             with open(doc_json_out_path, "rb") as fh:
                 json_bytes = fh.read()
+        record_schema_error = _record_schema_error(json_bytes) if json_bytes else None
 
-    # The run as its CreateAction (atrium-project#71), in the two shapes that have a place for it.
+        # The translation log, as the command line writes it beside the XML.
+        log_name = None
+        log_bytes = None
+        if include_log:
+            log_path = output_path.with_name(f"{canonical_doc_id(input_path)}_log.csv")
+            if log_path.is_file():
+                log_name, log_bytes = log_path.name, log_path.read_bytes()
+
+    # The run as its CreateAction (paradata 3.0), in the two shapes that have a place for it.
     action = None
-    if response_format == "json" or json_bytes:
-        action = _run_action(
-            logger, upload_name, content, baseline_bytes is not None, json_bytes, out_filename, xml_bytes
-        )
+    if response_format == "json" or json_bytes or log_bytes:
+        action = _run_action(logger)
 
     # The limits echo (atrium-project#53). The response is XML, so the notes travel as an
     # ASCII header — `key=effect:count; …`, present only when a limit applied (header values
@@ -837,6 +1011,8 @@ async def translate_document(
     # as a third part, `limits_applied.json`, always present (`[]` when nothing applied).
     limits_header = limit_notes.header_summary()
     extra_headers = {LIMITS_HEADER: limits_header} if limits_header else {}
+    if xsd_valid is not None:
+        extra_headers[XSD_HEADER] = "true" if xsd_valid else "false"
 
     # response_format=json (atrium-project#32 round 2): the same result as one typed JSON
     # object — the shape a client generated from the spec reads without a multipart parser.
@@ -853,11 +1029,19 @@ async def translate_document(
         }
         if json_bytes:
             payload["document_json"] = json.loads(json_bytes)
+        if record_schema_error:
+            payload["document_json_schema_error"] = record_schema_error
+        if log_bytes is not None:
+            payload["log_filename"] = log_name
+            payload["log_csv"] = log_bytes.decode("utf-8")
+        if xsd_valid is not None:
+            payload["xsd_valid"] = xsd_valid
+            payload["xsd_errors"] = xsd_errors
         return JSONResponse(payload, headers=extra_headers)
 
     # Deliver multipart/mixed response if document_json is active and generated, allowing
     # clients to retrieve both the updated ATRIUM Document JSON and the resulting ALTO XML.
-    if json_bytes:
+    if json_bytes or log_bytes is not None:
         boundary = uuid.uuid4().hex
         headers = {"Content-Type": f"multipart/mixed; boundary={boundary}", **extra_headers}
         notes_bytes = json.dumps(limit_notes.as_list(), ensure_ascii=False).encode("utf-8")
@@ -868,10 +1052,16 @@ async def translate_document(
             yield b"Content-Type: application/xml\r\n"
             yield f'Content-Disposition: attachment; filename="{out_filename}"\r\n\r\n'.encode()
             yield xml_bytes + b"\r\n"
-            yield f"--{boundary}\r\n".encode()
-            yield b"Content-Type: application/json\r\n"
-            yield f'Content-Disposition: attachment; filename="{doc_json_out_path.name}"\r\n\r\n'.encode()
-            yield json_bytes + b"\r\n"
+            if json_bytes:
+                yield f"--{boundary}\r\n".encode()
+                yield b"Content-Type: application/json\r\n"
+                yield f'Content-Disposition: attachment; filename="{doc_json_out_path.name}"\r\n\r\n'.encode()
+                yield json_bytes + b"\r\n"
+            if log_bytes is not None:
+                yield f"--{boundary}\r\n".encode()
+                yield b"Content-Type: text/csv; charset=utf-8\r\n"
+                yield f'Content-Disposition: attachment; filename="{log_name}"\r\n\r\n'.encode()
+                yield log_bytes + b"\r\n"
             yield f"--{boundary}\r\n".encode()
             yield b"Content-Type: application/json\r\n"
             yield b'Content-Disposition: attachment; filename="limits_applied.json"\r\n\r\n'
@@ -891,28 +1081,35 @@ async def translate_document(
     )
 
 
-def _run_action(
-    run: ParadataLogger,
-    upload_name: str,
-    content: bytes,
-    baseline_sent: bool,
-    record_bytes: Optional[bytes],
-    out_filename: str,
-    xml_bytes: bytes,
-) -> Dict[str, Any]:
-    """The call's CreateAction (atrium-project#71): what it read and what it wrote.
+def _xsd_errors(output_path: Path, schema) -> str:
+    """The validator's messages for a translated file (main.xsd_error_text, shared with the command line)."""
+    return xsd_error_text(output_path, schema)
 
-    `object` is the upload and, when one was sent, the record; `result` is the record's blocks
-    this call stamped and the translated XML.
+
+def _record_schema_error(record_bytes: bytes) -> Optional[str]:
+    """The schema error of the record this call returns, or None (atrium-project#72: reported as
+    `document_json_schema_error`, as the other services report it). A record whose own blocks are
+    invalid never gets here: process_single_file refuses to write it; what remains is a baseline
+    that came in invalid and is passed through (rule 6)."""
+    from atrium_document import validate_document
+
+    try:
+        validate_document(json.loads(record_bytes))
+    except (RuntimeError, FileNotFoundError):
+        return None  # validation unavailable (jsonschema or the schema missing): logged elsewhere
+    except Exception as exc:
+        return str(exc)
+    return None
+
+
+def _run_action(run: ParadataLogger) -> Dict[str, Any]:
+    """The call's CreateAction (paradata 3.0, atrium-project#84): what it read and what it wrote.
+
+    For a metadata record, `object` is `metadata` and `result` is `metadata-en`, each by SHA-512,
+    with the field list and the translation's facts as parameters and no field text. For ALTO
+    (research use, not a pipeline step) `object` is the original and nothing is a result.
     """
-    inputs = [atrium_rocrate.file_entity(upload_name, content, media_type="application/xml")]
-    outputs: List[Dict[str, Any]] = []
-    if baseline_sent:
-        record = json.loads(record_bytes) if record_bytes else {}
-        inputs.append(atrium_rocrate.record_entity(str(record.get("doc_id") or canonical_doc_id(upload_name))))
-        outputs = atrium_rocrate.block_entities(atrium_rocrate.blocks_written(record, run.run_uuid))
-    outputs.append(atrium_rocrate.file_entity(out_filename, xml_bytes, media_type="application/xml"))
-    return atrium_rocrate.create_action(run.record, inputs=inputs, outputs=outputs)
+    return atrium_rocrate.action_from_paradata(run.record)
 
 
 @app.get(
@@ -927,6 +1124,7 @@ async def get_info():
         limits=LIMITS,
         supported_formats=["ALTO XML", "AMCR Metadata XML"],
         vocabulary=models.get("vocabulary_info"),
+        xsd=models.get("xsd_info"),
     )
 
 
@@ -978,4 +1176,8 @@ if __name__ == "__main__":
         # drain on top, and docs/k8s_deployment.md in the hub carries the full grace
         # budget the two have to fit inside. (issue #55)
         timeout_graceful_shutdown=int(os.getenv("GRACEFUL_SHUTDOWN_S", "20")),
+        # LOG_LEVEL governs uvicorn's own records too, its start-up lines and its access log: the level
+        # basicConfig() set above, so `WARN` and the other spellings logging accepts work here too.
+        # Without it uvicorn logged INFO under LOG_LEVEL=WARNING (atrium-project#61).
+        log_level=logging.getLogger().getEffectiveLevel(),
     )
