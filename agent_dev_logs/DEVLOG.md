@@ -1180,3 +1180,16 @@ Documentation only; no code, test or configuration change.
 * **Pushed (11-29):** #68 (`v2-beta-post` → `test`) and #69 (`agent-skill-v2-beta` → `agent-skill`), with the hub's
   atrium-project#96 (atrium-project#84); #69 got a follow-up commit for the deletions the first one missed. The
   `gh-pages` card is deployed. CI: checks green on the first commits.
+
+## 2026-11-30 — atrium-project#16 synthetic samples; #84 defaults, XPaths, file names
+
+* **atrium-project#16:** the real AMČR records and the anonymised ALTO page leave `data_samples/` (with the append and
+  ct2 output folders and `eval/results/issue4_bakeoff_2610/bakeoff.csv`); three invented records and the synthetic ALTO
+  page replace them, and `in-place_translated_files/` is regenerated from them through LINDAT (`XSD: 3/3`). The docs,
+  `config.txt` and two tests follow. `.gitattributes` keeps `agent_dev_logs/` out of the release archives.
+* **atrium-project#84:** the image starts with `--help`, Compose names the metadata run; an XPath that cannot be
+  compiled or evaluated is refused (exit 2; 422 `invalid_xpaths`); `atrium_paradata.py` (file names
+  `<run_id>-<8 hex>_<program>.json`), `docs/reference/paradata.md`, `docs/reference/outputs.md`.
+* **Tests:** the suite (`-m "not slow" --cov`, Python 3.11) 1191 passed, 4 skipped, coverage 85.74 % (floor 81); ruff
+  clean; `tools/docs_check.py` OK; the regenerated records valid against AMČR 2.2.
+* **Not pushed;** no release. Per-PR archives with their descriptions delivered.

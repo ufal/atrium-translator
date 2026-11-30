@@ -69,8 +69,10 @@ variant at a time, named with `--label`, and `--combine` merges the per-segment 
 | `llm-desc0`        | `openai_compatible` | Qwen3.8-27B on a local vLLM, glossary without descriptions |
 | `llm-desc300`      | `openai_compatible` | the same, `LLM_GLOSSARY_DESCRIPTION_CHARS=300`             |
 
-**The sample** is the 15 AMČR records of `data_samples/my_documents` (37 `metadata-en` free-text fields, the
-production shape of issue #46), with the ALTO sample as a separate slice. 37 fields is a small sample, and the result
+**The sample** was the 15 AMČR records then kept in `data_samples/my_documents` (37 `metadata-en` free-text fields,
+the production shape of issue #46), with the ALTO sample as a separate slice. The records, and the per-segment table
+made from them, left the repository with [atrium-project#16](https://github.com/ufal/atrium-project/issues/16):
+AMČR documents do not live in the ÚFAL repositories. The summaries below stay. 37 fields is a small sample, and the result
 comment on #4 says so. A manual read of the outputs completes the comparison.
 
 A variant that measures nothing ends the run with exit status 2 and says why: it cannot start (`warm()` fails), it
@@ -81,7 +83,7 @@ run by hand against a chosen sample, not in CI. Its flags: [the command-line ref
 ## The result (2026-10-19)
 
 Jobs 7143997 (LINDAT), 7147048 (Qwen3.8-27B in bf16 on an RTX PRO 6000) and 7147059 (EuroLLM int8 on an RTX A4000),
-translator `a048708` with the curated vocabulary (4,715 pairs). The per-segment table and the summaries are in
+translator `a048708` with the curated vocabulary (4,715 pairs). The summaries are in
 [`eval/results/issue4_bakeoff_2610/`](../../eval/results/issue4_bakeoff_2610/).
 
 | Variant            | Failed | Terms kept      | Numbers kept | Length ratio | Similarity to LINDAT | Characters/s |

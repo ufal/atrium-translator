@@ -1,0 +1,31 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">
+  <responseDate>2026-11-30T00:00:00Z</responseDate>
+  <request verb="GetRecord" metadataPrefix="oai_amcr" identifier="https://api.aiscr.cz/id/C-TX-000000101">https://api.aiscr.cz/2.2/oai</request>
+  <GetRecord>
+    <record>
+      <header>
+        <identifier>https://api.aiscr.cz/id/C-TX-000000101</identifier>
+        <datestamp>2026-11-30T00:00:00Z</datestamp>
+        <setSpec>dokument</setSpec>
+      </header>
+      <metadata>
+        <!-- An invented record in the shape of an AMČR 2.2 document; it describes no real document. -->
+        <amcr:amcr xmlns:amcr="https://api.aiscr.cz/schema/amcr/2.2/">
+          <amcr:dokument>
+            <amcr:ident_cely>C-TX-000000101</amcr:ident_cely>
+            <amcr:stav>3</amcr:stav>
+            <amcr:typ_dokumentu id="HES-000001" xml:lang="cs">nálezová zpráva</amcr:typ_dokumentu>
+            <amcr:material_originalu id="HES-000002" xml:lang="cs">digitální soubor</amcr:material_originalu>
+            <amcr:rada id="HES-000003" xml:lang="cs">textová dokumentace</amcr:rada>
+            <amcr:rok_vzniku>2026</amcr:rok_vzniku>
+            <amcr:organizace id="ORG-000001" xml:lang="cs">Smyšlená archeologická organizace</amcr:organizace>
+            <amcr:popis>Rescue research report on construction family house. Described are two buried pits with a Latinean-era ceramic and a post ditch.</amcr:popis>
+            <amcr:poznamka>Invented record to sample the translator; does not match any document in the AMCR.</amcr:poznamka>
+            <amcr:licence id="HES-000004" xml:lang="cs">CC BY 4.0</amcr:licence>
+          </amcr:dokument>
+        </amcr:amcr>
+      </metadata>
+    </record>
+  </GetRecord>
+</OAI-PMH>

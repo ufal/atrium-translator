@@ -54,7 +54,7 @@ ALTO_NS = "http://www.loc.gov/standards/alto/ns-v4#"
 
 AMCR_NS = "https://api.aiscr.cz/schema/amcr/2.2/"
 
-# Shaped like the real records in data_samples/my_documents/: a free-text field with
+# Shaped like AMČR metadata records (as data_samples/my_documents/ imitates them): a free-text field with
 # no xml:lang (what the tool translates) beside a controlled-vocabulary field that
 # carries one (what it deliberately leaves alone).
 _METADATA_XML = f"""<?xml version="1.0" encoding="utf-8"?>

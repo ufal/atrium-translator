@@ -57,6 +57,11 @@ services:
       - ./data:/data
       - hf-cache:/cache/huggingface
       - ./config.txt:/app/config.txt:ro
+    # `docker compose run --rm translator` runs a metadata job: the records in ./data/input, the job's field list in
+    # ./data/fields.txt (copy amcr-fields.example.txt there to try it), the results in ./data/output. Arguments after
+    # the service name replace this command; the image alone prints the command-line help.
+    command: ["/data/input", "--xpaths", "/data/fields.txt", "--formats", "xml", "--source_lang", "cs",
+              "--target_lang", "en", "--output-mode", "replace", "-o", "/data/output"]
 
   # ── HTTP API ────────────────────────────────────────────────────────────────
   api:

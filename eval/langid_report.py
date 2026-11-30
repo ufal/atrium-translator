@@ -18,7 +18,7 @@ download on first use). The policy honours the same environment as the pipeline
 
 Usage
 -----
-    python -m eval.langid_report data_samples/my_documents/MTX201501307_anon.alto.xml > langid.csv
+    python -m eval.langid_report data_samples/my_documents/sample.alto.xml > langid.csv
     LANG_ID_MIN_CONFIDENCE=0.7 python -m eval.langid_report doc.alto.xml > strict.csv
     python -m eval.langid_report record.xml --xpaths amcr-fields.example.txt
 """

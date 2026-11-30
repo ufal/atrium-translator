@@ -6,7 +6,7 @@ each field means, and which schema the document record follows. What the records
 
 ## The paradata record
 
-The batch CLI writes a **run-level** JSON provenance record after every run, named `YYMMDD-HHmmss_translator.json`,
+The batch CLI writes a **run-level** JSON provenance record after every run, named `YYMMDD-HHmmss-<8 hex>_translator.json`,
 into `paradata/` in the run's output directory, beside the translated files. The two AMČR replace folders under
 [data_samples/](../../data_samples/README.md) hold the records of their sample runs in `paradata/`. The `/translate`
 service writes no
@@ -109,8 +109,7 @@ Abridged, from a metadata run with LINDAT and the vocabulary:
 ```
 
 The records committed in `data_samples/in-place_translated_files/xml/paradata/` and
-`data_samples/ct2_translated_files/xml/paradata/` are paradata 3.0, as a run of this version writes them. The ALTO
-and append folders keep no paradata: their earlier records predate paradata 3.0 (git history up to `v1.7.8-beta`).
+`data_samples/in-place_translated_files/alto/paradata/` are paradata 3.0, as a run of this version writes them.
 
 ## The record schema
 

@@ -160,13 +160,14 @@ def test_detector_leaves_mixed_script_text_that_is_not_one_word(source, translat
     assert degeneration_reason(source, translated) is None
 
 
-def test_the_rows_of_the_sample_logs_pass_but_the_one_wrong_word():
-    """Calibration on real output: the logged rows of `data_samples/` (2026-09-26 to 09-28).
+def test_the_rows_of_the_sample_logs_pass():
+    """Every logged row of `data_samples/` is a translation the detector accepts.
 
-    Every row but one is a translation the detector accepts. The exception is the self-hosted
-    EuroLLM run's "Ostrůв" (Cyrillic "в"), logged `ok` before the rule existed. Regenerating the
-    samples may retire that row; any other row the detector rejects is a false flag, or a bad
-    reply that was logged `ok`.
+    The detector was calibrated on 1,000+ rows of real output (the AMČR samples' logs of
+    2026-09-26 to 09-28): every row but the self-hosted EuroLLM run's "Ostrůв" (Cyrillic "в")
+    passed, and that row is kept below as its own test. Those logs left the repository with the
+    AMČR records (atrium-project#16); the invented samples' logs that replaced them must pass too.
+    A row the detector rejects is a false flag, or a bad reply that was logged `ok`.
     """
     rows = 0
     flagged = []
@@ -179,14 +180,11 @@ def test_the_rows_of_the_sample_logs_pass_but_the_one_wrong_word():
                 reason = degeneration_reason(source, translated)
                 if reason:
                     flagged.append((log.name, source, reason))
-    assert rows > 1000, "the sample logs are what this calibrates on"
-    assert [reason for _, _, reason in flagged] in (
-        [],
-        ["mixed-script word: 'Ostr\u016f\u0432' has both Latin and Cyrillic letters"],
-    ), flagged
+    assert rows > 0, "the shipped sample logs are what this checks"
+    assert flagged == [], flagged
 
 
-# The row as the EuroLLM run logged it (data_samples/ct2_translated_files/xml/C-N1000019_log.csv).
+# The row as the EuroLLM run logged it (a ct2 sample log, removed with the AMČR records in atrium-project#16).
 def test_the_logged_ostrov_row_is_flagged():
     source = "Davle - kultovní areál 1 - klášter sv. Jana Křtitele na Ostrově"
     translated = "Davle - ritual site 1 - St. John's Convent on Ostr\u016f\u0432 (Island)"

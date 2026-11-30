@@ -41,7 +41,7 @@ translation service, and UDPipe when a vocabulary is loaded) and, when `--xsd` n
 `api.aiscr.cz`. With `--source_lang auto`, the language-identification model: the images carry it, and a checkout
 downloads it once from Hugging Face. No GPU: the translation is done by a remote service, or by a server you run.
 
-Translate the 15 AMČR records in `data_samples/my_documents`, from a checkout. The template field list stands in for
+Translate the three invented AMČR-shaped records in `data_samples/my_documents` (no real AMČR record is shipped), from a checkout. The template field list stands in for
 the list AMČR sends with each job:
 
 ```bash
@@ -64,7 +64,7 @@ docker run --rm --user "$(id -u):0" -v "$PWD/out:/data/output" \
     --xsd https://api.aiscr.cz/schema/amcr/2.2/amcr.xsd -o /data/output    # <version>: 2.0.0-beta or later, without its v
 ```
 
-Expected: exit code 0, and the log ends with `XSD: 15/15 record(s) valid.` For each record, `out/` holds
+Expected: exit code 0, and the log ends with `XSD: 3/3 record(s) valid.` For each record, `out/` holds
 `<doc>_en.xml` with the free-text fields in English, and `<doc>_log.csv`, one row per translated field. A row looks
 like this (an invented record, for illustration):
 

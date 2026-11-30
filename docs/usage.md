@@ -150,9 +150,8 @@ target language is English (`en`).
 
 An example:
 
-- Input: [MTX201501307_anon.alto.xml](../data_samples/my_documents/MTX201501307_anon.alto.xml)
-- Output, `replace`: [MTX201501307_anon_en.alto.xml](../data_samples/in-place_translated_files/alto/MTX201501307_anon_en.alto.xml)
-- Output, `append`: [MTX201501307_anon_en.alto.xml](../data_samples/appended_translated_files/alto/MTX201501307_anon_en.alto.xml)
+- Input: [sample.alto.xml](../data_samples/my_documents/sample.alto.xml), a synthetic two-line page
+- Output, `replace`: [sample_en.alto.xml](../data_samples/in-place_translated_files/alto/sample_en.alto.xml)
 
 Each `TextBlock` is translated as a whole, for the quality of the translation. The words are then distributed back
 over the `String` elements of each `TextLine`, so the layout of the page is kept. How:
@@ -183,14 +182,16 @@ python main.py ./data_samples/my_documents \
     --xsd https://api.aiscr.cz/schema/amcr/2.2/amcr.xsd -o out_append
 ```
 
-**AMČR 2.2 does not accept `append` output.** Validated against the published schema, the 15 shipped records are
-valid as source and as `replace` output. **None** is valid as `append` output, for both halves of the pair:
+**AMČR 2.2 does not accept `append` output.** Validated against the published schema, the records are valid as
+source and as `replace` output, and **none** is valid as `append` output, for both halves of the pair. The 15 AMČR
+records of the [decision](decisions/output-mode.md) gave 15 / 15, 15 / 15 and 0 / 15; the three invented samples
+give the same:
 
-| Samples (`data_samples/`)        | Valid against AMČR 2.2 | Why not                                                                                                                       |
-|----------------------------------|------------------------|-------------------------------------------------------------------------------------------------------------------------------|
-| `my_documents/` (source)         | 15 / 15                |                                                                                                                               |
-| `in-place_translated_files/xml/` | 15 / 15                |                                                                                                                               |
-| `appended_translated_files/xml/` | **0 / 15**             | `xml:lang` is not declared on `nazev` / `popis` / `poznamka` / `lokalizace_okolnosti`; the repeated element is "not expected" |
+| Records                                       | Valid against AMČR 2.2 | Why not                                                                                                                       |
+|-----------------------------------------------|------------------------|-------------------------------------------------------------------------------------------------------------------------------|
+| `data_samples/my_documents/` (source)         | 3 / 3                  |                                                                                                                               |
+| `data_samples/in-place_translated_files/xml/` | 3 / 3                  |                                                                                                                               |
+| the same, run with `--output-mode append`     | **0 / 3**              | `xml:lang` is not declared on `nazev` / `popis` / `poznamka` / `lokalizace_okolnosti`; the repeated element is "not expected" |
 
 Leaving `xml:lang` off the pair would not help: the repeated element alone is invalid. Where the output must be a
 valid AMČR record, use `replace`. `append` stays available for consumers that read the pair without validating, and
@@ -330,21 +331,22 @@ translated. `main.py` is found by its absolute path, so the container may start 
 
 ### Batch translation
 
+Run without arguments, the batch image prints the command-line help (since 2.0.1-beta; before, it ran an ALTO job).
+
 ```bash
-# ALTO pages, for research use: ./data/input holds the ALTO XML; results land in ./data/output
-mkdir -p data/input data/output
-
-docker run --rm --user "$(id -u):0" -v "$PWD/data:/data" \
-  ghcr.io/ufal/atrium-translator:<version> \
-  /data/input --alto --formats alto.xml --target_lang en -o /data/output
-
 # AMČR metadata records (./data/input holds the *.xml records, ./data/fields.txt the job's field list; the image
 # ships none, so copy amcr-fields.example.txt there to try it): replace mode, validated against AMČR 2.2.
 # The service validates against its deployment's XSD_PATH instead.
+mkdir -p data/input data/output
 docker run --rm --user "$(id -u):0" -v "$PWD/data:/data" \
   ghcr.io/ufal/atrium-translator:<version> \
   /data/input --xpaths /data/fields.txt --formats xml --source_lang cs --target_lang en \
   --output-mode replace --xsd https://api.aiscr.cz/schema/amcr/2.2/amcr.xsd -o /data/output
+
+# ALTO pages, for research use only (not a pipeline step): ./data/input holds the ALTO XML
+docker run --rm --user "$(id -u):0" -v "$PWD/data:/data" \
+  ghcr.io/ufal/atrium-translator:<version> \
+  /data/input --alto --formats alto.xml --target_lang en -o /data/output
 ```
 
 **Run as yourself, so the container can write `./data`.** The image runs as uid 10001 by default, and `./data`
@@ -365,7 +367,7 @@ repository's `.env` ([Environment variables](configuration.md#environment-variab
 `./config.txt:/app/config.txt:ro`.
 
 ```bash
-docker compose run --rm translator          # batch, ./data:/data
+docker compose run --rm translator          # batch metadata job: ./data/input, ./data/fields.txt → ./data/output
 docker compose --profile api up -d          # the service, http://localhost:8000
 curl -sf localhost:8000/health
 curl -sf localhost:8000/ready
@@ -387,12 +389,12 @@ The same pipeline behind `POST /translate`. Its start, request fields, responses
 
 ```bash
 curl --fail-with-body -sS -X POST localhost:8000/translate \
-     -F "file=@data_samples/my_documents/C-N1000019.xml" -F "xpaths=<amcr-fields.example.txt" -F "is_alto=false" \
-     -F "source_lang=cs" -F "output_mode=replace" -o C-N1000019_en.xml
+     -F "file=@data_samples/my_documents/C-TX-000000101.xml" -F "xpaths=<amcr-fields.example.txt" -F "is_alto=false" \
+     -F "source_lang=cs" -F "output_mode=replace" -o C-TX-000000101_en.xml
 ```
 
 `xpaths` is the field list, one XPath per line: `-F "xpaths=<FILE"` sends a file's content as the field. Without it
-a metadata record is refused (422, `cause` `missing_xpaths`).
+a metadata record is refused (422, `cause` `missing_xpaths`), and so is a list with an XPath that cannot be evaluated (422, `cause` `invalid_xpaths`; on the command line, exit 2), before anything is translated.
 
 `output_mode=append` works the same way, but its AMČR output does not validate against AMČR 2.2 (above).
 `is_alto`, `source_lang`, `target_lang`, `output_mode`, `response_format`, `fast_align`, `include_record`,

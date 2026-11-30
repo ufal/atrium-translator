@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An invented record in the shape of an AMČR 2.2 fieldwork event, bare (no OAI-PMH envelope); it describes no real
+     event. -->
+<amcr:amcr xmlns:amcr="https://api.aiscr.cz/schema/amcr/2.2/">
+  <amcr:archeologicky_zaznam>
+    <amcr:ident_cely>C-000000102A</amcr:ident_cely>
+    <amcr:stav>3</amcr:stav>
+    <amcr:pristupnost id="HES-000010" xml:lang="cs">veřejné</amcr:pristupnost>
+    <amcr:akce>
+      <amcr:typ>R</amcr:typ>
+      <amcr:je_nz>true</amcr:je_nz>
+      <amcr:odlozena_nz>false</amcr:odlozena_nz>
+      <amcr:specifikace_data id="HES-000011" xml:lang="cs">přesně</amcr:specifikace_data>
+      <amcr:datum_zahajeni>2026-05-04</amcr:datum_zahajeni>
+      <amcr:datum_ukonceni>2026-05-15</amcr:datum_ukonceni>
+      <amcr:chranene_udaje>
+        <amcr:lokalizace_okolnosti>Výkop pro vodovodní přípojku podél silnice do Dolní Lhoty, v délce asi čtyřiceti metrů.</amcr:lokalizace_okolnosti>
+        <amcr:souhrn_upresneni>V profilu výkopu byla zachycena kulturní vrstva s uhlíky a zlomky mazanice. Nálezy jsou uloženy v depozitáři.</amcr:souhrn_upresneni>
+      </amcr:chranene_udaje>
+    </amcr:akce>
+  </amcr:archeologicky_zaznam>
+</amcr:amcr>

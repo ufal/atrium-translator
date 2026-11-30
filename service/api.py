@@ -64,6 +64,7 @@ from tool_limits import LIMITS, MAX_UPLOAD, max_request_mb
 from utils import (
     DEFAULT_OUTPUT_MODE,
     XML_KIND_ALTO,
+    invalid_xpaths,
     load_xsd,
     normalize_output_mode,
     xml_kind,
@@ -786,6 +787,17 @@ async def translate_document(
             "(the service has no default list), or is_alto=true for ALTO input.",
             reason=None,
             cause="missing_xpaths",
+        )
+    bad_xpaths = invalid_xpaths(xpaths_list)
+    if bad_xpaths:
+        # A field the list names but no record can answer would come back in the source language
+        # with a 200 (D13): refused before anything is translated.
+        raise AtriumHTTPError(
+            422,
+            "Some XPaths of `xpaths` cannot be evaluated (the prefixes are amcr: and oai:): "
+            + "; ".join(f"{xpath!r}: {reason}" for xpath, reason in bad_xpaths),
+            reason=None,
+            cause="invalid_xpaths",
         )
 
     # The record, read and opened before any translation, so one that cannot be opened is

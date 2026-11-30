@@ -1,5 +1,7 @@
 # Strategy — [atrium-project#84](https://github.com/ufal/atrium-project/issues/84) (doc-schema-v2): the translator's metadata-en job
 
+> _**Refreshed 2026-11-30** (Status — 11-30: synthetic samples, the defaults, invalid XPaths refused, the paradata file names)._
+>
 > _**Refreshed 2026-11-29**: Status — 11-29 (the command line aligned with the service once more, #68; the skill branch, #69; in review)._
 > _**Refreshed 2026-11-28**: Status — 11-28 (merged and released as `v2.0.0-beta`; the hub's lanes, the chain sample at the tags and `doc-schema-v2` next)._
 > _**Refreshed 2026-11-27 (evening)**: Status — 11-27 (evening) (ARÚP's answers on atrium-project#84, comment 7; the PR adjusted)._
@@ -20,6 +22,8 @@
 > contract digest.
 > This file is this repository's slice only; the repository has no open issue. Its 11-11 version
 > (written before the issue existed) is superseded; the section "2026-11-12" is the current reading._
+
+**Status (2026-11-30)**: 🟡 **Prepared for v2.0.1-beta (not pushed): three invented records and the synthetic ALTO page replace the real samples (atrium-project#16, outputs regenerated through LINDAT); the batch image starts with `--help`; an XPath that cannot be evaluated is refused; paradata file names that cannot collide. See "Status — 11-30".**
 
 **Status (2026-11-29)**: 🟡 **After the release, the command line aligned with the service once more on record 2.0 and
 paradata 3.0 (atrium-project#84, atrium-project#10): one program id (`translator`) on both sides; `--xsd-strict` fails
@@ -218,6 +222,23 @@ atrium-project#84 round 8 (comment 3's update): `forms` gone, decode verdicts ap
   until atrium-project#78; LINDAT's terms are needed before production.
 - **Ronald's answers (11-17):** nothing for the metadata job.
 - **The tag:** after the pilot run on the cluster.
+
+## Status — 11-30: samples, defaults, XPaths, file names (v2.0.1-beta)
+
+- **Samples (atrium-project#16):** the 15 real AMČR records, the anonymised ALTO page, the append and ct2 folders and
+  the per-record bake-off table are removed. `data_samples/my_documents/` holds three invented records (an OAI
+  `dokument`, a bare `akce`, an OAI `lokalita`; valid against AMČR 2.2) and `sample.alto.xml` (the test fixture);
+  `in-place_translated_files/` is regenerated from them through LINDAT (replace mode, `XSD: 3/3`), with its paradata.
+  README, `config.txt`, `service/README.md`, the docs and `eval/langid_report.py` follow; `tests/test_limits.py` and
+  `tests/test_degeneration.py` read the new samples.
+- **Defaults:** the image's default command is `--help` (it was an ALTO run); Compose names the metadata run
+  (`--xpaths`, `--formats xml`, `--output-mode replace`).
+- **XPaths:** `utils.invalid_xpaths()` compiles and evaluates each XPath on a probe element; the command line refuses
+  a list with an invalid one (exit 2) and the service answers 422 `invalid_xpaths`; an XPath that fails while a record
+  is read stops that record with a named error. `tests/test_xpath_check.py`, `tests/test_cli_exit_codes.py`,
+  `tests/test_api.py`.
+- `atrium_paradata.py`: byte-identical to the hub's canonical module with `ParadataLogger.file_stem`; two runs in one
+  second wrote one paradata file before. The hub-ref pin moves after the hub's PR merges.
 
 ## Depends on
 
