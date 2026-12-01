@@ -61,7 +61,7 @@ docker run --rm --user "$(id -u):0" -v "$PWD/out:/data/output" \
     -v "$PWD/amcr-fields.example.txt:/data/fields.txt:ro" ghcr.io/ufal/atrium-translator:<version> \
     data_samples/my_documents --xpaths /data/fields.txt --formats xml \
     --source_lang cs --target_lang en --output-mode replace \
-    --xsd https://api.aiscr.cz/schema/amcr/2.2/amcr.xsd -o /data/output    # <version>: 2.0.0-beta or later, without its v
+    --xsd https://api.aiscr.cz/schema/amcr/2.2/amcr.xsd -o /data/output    # <version>: 2.0.1-beta or later, without its v
 ```
 
 Expected: exit code 0, and the log ends with `XSD: 3/3 record(s) valid.` For each record, `out/` holds

@@ -1193,3 +1193,16 @@ Documentation only; no code, test or configuration change.
 * **Tests:** the suite (`-m "not slow" --cov`, Python 3.11) 1191 passed, 4 skipped, coverage 85.74 % (floor 81); ruff
   clean; `tools/docs_check.py` OK; the regenerated records valid against AMČR 2.2.
 * **Not pushed;** no release. Per-PR archives with their descriptions delivered.
+
+## 2026-12-01 — #70 (`v2-beta-fix`): the last real samples out, the logs' bytes back, CodeQL
+
+* **atrium-project#16:** `data_samples/appended_translated_files/` and the old in-place paradata
+  (`261128-111218_translator.json`, a run over the real records) removed. `ct2_translated_files/` is regenerated on the
+  cluster from the invented records (its command is back in `data_samples/README.md`).
+* **The sample logs:** their CRLF bytes restored, so every in-place output matches its paradata SHA-512 again;
+  `.gitattributes` keeps git from converting `data_samples/*_translated_files/**` (`-text`).
+* **CodeQL:** `.github/codeql/codeql-config.yml` excludes `py/xpath-injection` with the reason (the caller's XPath list
+  is the API, D34); `codeql.yml` passes it after the re-pin to the new hub `v1`.
+* **Docs:** the README quick start needs 2.0.1-beta or later (the invented samples); `data_samples/README.md` says
+  LINDAT's service runs under its Terms of Use, the CUBBITT model is CC BY-NC-SA 4.0.
+* **Not pushed.**

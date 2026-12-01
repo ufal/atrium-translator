@@ -14,15 +14,18 @@ data_samples/
 │   ├── C-L000000103.xml              an invented site, in an OAI-PMH envelope
 │   └── sample.alto.xml               a synthetic two-line ALTO page (the test fixture of tests/fixtures/)
 ├── vocabulary.csv                    the glossary (keyword-extract's curated list, see below)
-└── in-place_translated_files/        --output-mode replace (the default), made with this version
-    ├── xml/                          the three records: <doc>_en.xml, <doc>_log.csv, paradata/
-    └── alto/                         the ALTO page (research use, not a pipeline step): sample_en.alto.xml, sample_log.csv, paradata/
+├── in-place_translated_files/        --output-mode replace (the default), made with this version
+│   ├── xml/                          the three records: <doc>_en.xml, <doc>_log.csv, paradata/
+│   └── alto/                         the ALTO page (research use, not a pipeline step): sample_en.alto.xml, sample_log.csv, paradata/
+└── ct2_translated_files/             the same three records through the self-hosted ct2 backend, made on a GPU
+    └── xml/                          <doc>_en.xml, <doc>_log.csv, paradata/
 ```
 
-| Folder                           | Backend                   | `--source_lang` | `--xsd`  | Result                              |
-|----------------------------------|---------------------------|-----------------|----------|-------------------------------------|
-| `in-place_translated_files/xml`  | `lindat` (LINDAT CUBBITT) | `cs`            | AMČR 2.2 | `XSD: 3/3 record(s) valid.`         |
-| `in-place_translated_files/alto` | `lindat`                  | `cs`            | —        | both lines translated, boxes kept   |
+| Folder                           | Backend                                  | `--source_lang` | `--xsd`  | Result                                 |
+|----------------------------------|------------------------------------------|-----------------|----------|----------------------------------------|
+| `in-place_translated_files/xml`  | `lindat` (LINDAT CUBBITT)                | `cs`            | AMČR 2.2 | `XSD: 3/3 record(s) valid.`            |
+| `in-place_translated_files/alto` | `lindat`                                 | `cs`            | —        | both lines translated, boxes kept      |
+| `ct2_translated_files/xml`       | `ct2` (EuroLLM-1.7B-Instruct, int8, GPU) | `cs`            | AMČR 2.2 | the run's `XSD:` line, in its paradata |
 
 **The `xml` folder has the shape of AMČR's production job**: LINDAT, `replace`, `--source_lang cs`, the curated
 vocabulary, validated against AMČR 2.2, and the field list of [amcr-fields.example.txt](../amcr-fields.example.txt),
@@ -57,8 +60,9 @@ The two output modes, for reference (only `replace` is shipped):
 ### Licences
 
 The invented records and the synthetic ALTO page are under [LICENSE](LICENSE) (CC BY-NC 4.0), as the other files
-here. Their translations were made by LINDAT's translation service, whose outputs are CC BY-NC-SA 4.0. A LINDAT run
-lists LINDAT and the UDPipe models (CC BY-NC-SA 4.0) as components in its paradata.
+here. The `in-place` translations were made with LINDAT's translation service, under its Terms of Use; the CUBBITT
+model behind it is CC BY-NC-SA 4.0. A LINDAT run lists LINDAT and the UDPipe models (CC BY-NC-SA 4.0) as components in
+its paradata; a `ct2` run with EuroLLM (Apache-2.0) lists permissive components only.
 
 > The AMČR/TEATER vocabulary is **CC0**, as its rights holder AMČR stated
 > ([atrium-project#6](https://github.com/ufal/atrium-project/issues/6#issuecomment-5867861653), 2026-09-28).
@@ -91,6 +95,21 @@ python main.py data_samples/my_documents --xpaths amcr-fields.example.txt --form
 python main.py data_samples/my_documents --alto --formats alto.xml \
     --source_lang cs --target_lang en --output-mode replace \
     -o data_samples/in-place_translated_files/alto
+```
+
+The same records through the self-hosted `ct2` EuroLLM backend (issue #4; install `requirements-ct2.txt` and convert
+the model as in [the EuroLLM notes](../docs/evaluation/backends.md#eurollm-utter-project)), on a GPU. Remove the
+folder's old files first (`git rm -r data_samples/ct2_translated_files`), so it holds this run's outputs only:
+
+```bash
+# On a GPU: CT2_DEVICE=cuda CT2_COMPUTE_TYPE=int8_float16 (a Pascal card has int8_float32 only); on a CPU: cpu, int8
+export CT2_MODEL_DIR=models/ct2/eurollm-1.7b-int8 CT2_MODEL_FAMILY=eurollm \
+       CT2_TOKENIZER_DIR=models/hf/EuroLLM-1.7B-Instruct \
+       CT2_DEVICE=cuda CT2_COMPUTE_TYPE=int8_float16 CT2_LANGUAGES=cs,en
+python main.py data_samples/my_documents --xpaths amcr-fields.example.txt --formats xml \
+    --backend ct2 --source_lang cs --target_lang en --output-mode replace \
+    --xsd https://api.aiscr.cz/schema/amcr/2.2/amcr.xsd \
+    -o data_samples/ct2_translated_files/xml
 ```
 
 The shipped [config.txt](../config.txt) names `vocabulary.csv`, so both runs protect its terms (matched by lemma
