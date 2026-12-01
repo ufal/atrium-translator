@@ -104,6 +104,25 @@ def test_a_metadata_run_without_a_usable_field_list_is_refused_before_translatin
     assert not list((isolated / "out").glob("*.xml"))
 
 
+@pytest.mark.parametrize(
+    "bad_xpath",
+    ["//amcr:amcr/amcr:dokument/amcr:popis[", "//tei:TEI/tei:text"],
+    ids=["syntax-error", "unknown-prefix"],
+)
+def test_a_field_list_with_an_xpath_that_cannot_be_evaluated_is_refused(isolated, monkeypatch, bad_xpath):
+    """An XPath with a syntax error or a prefix other than amcr:/oai: used to be logged and skipped,
+    leaving that field in Czech in a run that exited 0 (D13). Now the run stops before translating."""
+    doc = isolated / "record.xml"
+    doc.write_text(_AMCR)
+    fields = isolated / "fields.txt"
+    fields.write_text(f"//amcr:amcr/amcr:dokument/amcr:poznamka\n{bad_xpath}\n", encoding="utf-8")
+    _never_translate(monkeypatch)
+
+    code = _run(monkeypatch, str(doc), "--xpaths", str(fields), "-o", str(isolated / "out"))
+    assert code == EXIT_USAGE
+    assert not list((isolated / "out").glob("*.xml"))
+
+
 def test_a_refused_run_says_failed_in_its_paradata(isolated, monkeypatch):
     """A usage error found once the run has started writes paradata that say `failed`
     (atrium-project#84, D13), not `completed` with nothing in them."""

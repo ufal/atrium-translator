@@ -1,0 +1,7 @@
+# GitHub's "Source code" archives of a tag (and `git archive`) leave out the development logs: they are
+# working notes with issue exports, not part of the released tool (atrium-project#16).
+/agent_dev_logs export-ignore
+
+# The sample outputs stay byte for byte as the translator wrote them, line ends included: their paradata name each
+# file by its SHA-512, so git must never convert them (`-text`), whatever a checkout's `core.autocrlf` says.
+/data_samples/*_translated_files/** -text

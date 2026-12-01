@@ -1,0 +1,11 @@
+# atrium-translator: CodeQL configuration, passed by codeql.yml (`config-file`, atrium-project#40).
+#
+# `py/xpath-injection` is excluded on purpose. Evaluating the caller's XPaths is this tool's contract: a metadata job
+# sends its own field list (the service's `xpaths` field, the command line's `--xpaths FILE`; atrium-project#84 D34),
+# and each XPath is evaluated with lxml (XPath 1.0, no extension functions) against the document the same caller
+# sent. `utils.invalid_xpaths()` refuses a list with an XPath that does not compile or names a prefix other than
+# `amcr:` or `oai:`, before anything is translated. The query flags exactly that by design; every other query runs.
+name: atrium-translator CodeQL config
+query-filters:
+  - exclude:
+      id: py/xpath-injection

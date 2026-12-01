@@ -1,0 +1,3 @@
+file,page_num,line_num,text_cs,text_en,status
+sample,1,L1,Dobrý den,Hello,ok
+sample,1,L2,Jak se máte,How are you?,ok

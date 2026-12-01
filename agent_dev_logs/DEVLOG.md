@@ -1180,3 +1180,49 @@ Documentation only; no code, test or configuration change.
 * **Pushed (11-29):** #68 (`v2-beta-post` → `test`) and #69 (`agent-skill-v2-beta` → `agent-skill`), with the hub's
   atrium-project#96 (atrium-project#84); #69 got a follow-up commit for the deletions the first one missed. The
   `gh-pages` card is deployed. CI: checks green on the first commits.
+
+## 2026-11-30 — atrium-project#16 synthetic samples; #84 defaults, XPaths, file names
+
+* **atrium-project#16:** the real AMČR records and the anonymised ALTO page leave `data_samples/` (with the append and
+  ct2 output folders and `eval/results/issue4_bakeoff_2610/bakeoff.csv`); three invented records and the synthetic ALTO
+  page replace them, and `in-place_translated_files/` is regenerated from them through LINDAT (`XSD: 3/3`). The docs,
+  `config.txt` and two tests follow. `.gitattributes` keeps `agent_dev_logs/` out of the release archives.
+* **atrium-project#84:** the image starts with `--help`, Compose names the metadata run; an XPath that cannot be
+  compiled or evaluated is refused (exit 2; 422 `invalid_xpaths`); `atrium_paradata.py` (file names
+  `<run_id>-<8 hex>_<program>.json`), `docs/reference/paradata.md`, `docs/reference/outputs.md`.
+* **Tests:** the suite (`-m "not slow" --cov`, Python 3.11) 1191 passed, 4 skipped, coverage 85.74 % (floor 81); ruff
+  clean; `tools/docs_check.py` OK; the regenerated records valid against AMČR 2.2.
+* **Not pushed;** no release. Per-PR archives with their descriptions delivered.
+
+## 2026-12-01 — #70 (`v2-beta-fix`): the last real samples out, the logs' bytes back, CodeQL
+
+* **atrium-project#16:** `data_samples/appended_translated_files/` and the old in-place paradata
+  (`261128-111218_translator.json`, a run over the real records) removed. `ct2_translated_files/` is regenerated on the
+  cluster from the invented records (its command is back in `data_samples/README.md`).
+* **The sample logs:** their CRLF bytes restored, so every in-place output matches its paradata SHA-512 again;
+  `.gitattributes` keeps git from converting `data_samples/*_translated_files/**` (`-text`).
+* **CodeQL:** `.github/codeql/codeql-config.yml` excludes `py/xpath-injection` with the reason (the caller's XPath list
+  is the API, D34); `codeql.yml` passes it after the re-pin to the new hub `v1`.
+* **Docs:** the README quick start needs 2.0.1-beta or later (the invented samples); `data_samples/README.md` says
+  LINDAT's service runs under its Terms of Use, the CUBBITT model is CC BY-NC-SA 4.0.
+* **Not pushed.**
+
+## 2026-12-01 (A2) — #70: CodeQL green, v2.0.1-beta
+
+* Built on `72e8acc`, the re-pin commit that points the hub's reusables at `v1` = `8d0742d`
+  (atrium-project#98). Its CodeQL check failed on the one alert the config excludes (`py/xpath-injection`,
+  `utils.py:650`): `.github/workflows/codeql.yml` now passes
+  `config-file: ./.github/codeql/codeql-config.yml`, which `v1`'s reusable accepts.
+* `CITATION.cff` 2.0.1-beta, `date-released` 2026-12-02 (the planned tag day); `para_config.txt` `v2.0.1-beta`;
+  `service/openapi.json` re-exported (`info.version` only).
+* `CONTRIBUTING.md`: the Unreleased row is now v2.0.1-beta, with the invented samples, the contract fixes and
+  this PR's smaller changes added.
+* The in-place samples made again with 2.0.1-beta through LINDAT (`xml`: `XSD: 3/3`; `alto`): the translated
+  files and logs are byte-identical, and the new paradata (`261201-091349-cb80d9d3`, `261201-091416-e3ab4cca`)
+  replace the two `261130-*` files. Every SHA-512 in them matches its file. The ALTO run's paradata name the
+  log but not the translated page, as before (ALTO translation is research use).
+* ct2: still to be made on the cluster (`git rm -r data_samples/ct2_translated_files`, then the README's
+  command).
+* **Checks:** the suite (`-m "not slow" --cov`) 1191 passed, 4 skipped, coverage 85.74 % (floor 81); `check_version.py
+  --tag v2.0.1-beta --require-tag` OK; the hub's `workflow_lint.py` OK.
+* **Not pushed.**

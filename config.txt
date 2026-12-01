@@ -26,8 +26,8 @@ default_source_lang = cs
 #                 without --formats scans "xml,txt" instead.
 formats = alto.xml
 
-# Shipped samples are laid out as <mode>/<alto|xml>: in-place_translated_files/ holds
-# replace-mode results, appended_translated_files/ append-mode ones (see
+# The shipped samples in data_samples/in-place_translated_files/ hold replace-mode results, as
+# alto/ and xml/ (see
 # data_samples/README.md). This default matches formats = alto.xml + output_mode = replace.
 output = ./data_samples/in-place_translated_files/alto
 

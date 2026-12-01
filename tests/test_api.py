@@ -386,6 +386,22 @@ def test_translate_metadata_mode_refuses_without_a_field_list(xpaths):
     assert response.json()["cause"] == "missing_xpaths"
 
 
+@pytest.mark.parametrize("bad_xpath", ["//amcr:popis[", "//tei:TEI"])
+def test_translate_refuses_an_xpath_that_cannot_be_evaluated(bad_xpath):
+    """D13: a field the list names but no record can answer would come back untranslated with a 200."""
+    models_patch = {"translator": _metadata_translator(), "identifier": MagicMock()}
+    with patch("service.api.models", models_patch):
+        response = client.post(
+            "/translate",
+            files={"file": ("C-N1000019.xml", _AMCR_XML, "application/xml")},
+            data={"is_alto": "false", "xpaths": f"//amcr:amcr/amcr:dokument/amcr:popis\n{bad_xpath}"},
+        )
+
+    assert response.status_code == 422
+    assert response.json()["cause"] == "invalid_xpaths"
+    assert bad_xpath in response.json()["detail"]
+
+
 def test_the_field_list_and_the_distributions_are_in_the_paradata():
     """The record-level job (contract §6): `metadata` in, `metadata-en` out, by SHA-512; the field
     list is a parameter, and no field text reaches the paradata (D34)."""

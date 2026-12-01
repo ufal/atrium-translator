@@ -46,6 +46,7 @@ from utils import (
     DEFAULT_OUTPUT_MODE,
     OUTPUT_MODES,
     XML_KIND_ALTO,
+    invalid_xpaths,
     load_xsd,
     normalize_output_mode,
     process_alto_xml,
@@ -985,6 +986,14 @@ def main() -> int:
                     "it lists: pass --xpaths with a file of XPaths, one per line."
                 )
                 return _refused(_logger)
+        bad_xpaths = invalid_xpaths(xpaths_list)
+        if bad_xpaths:
+            listed = "; ".join(f"{xpath!r}: {reason}" for xpath, reason in bad_xpaths)
+            print(
+                f"[ERROR] The field list {args.xpaths} has XPath(s) that cannot be evaluated: {listed}. "
+                "Fix them (the prefixes are amcr: and oai:); nothing was translated."
+            )
+            return _refused(_logger)
         if xpaths_list:
             # The field list shaped every metadata translation of the run: a parameter.
             _logger.set_parameter("xpaths", xpaths_list)
