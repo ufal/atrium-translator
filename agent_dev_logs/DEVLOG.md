@@ -1206,3 +1206,23 @@ Documentation only; no code, test or configuration change.
 * **Docs:** the README quick start needs 2.0.1-beta or later (the invented samples); `data_samples/README.md` says
   LINDAT's service runs under its Terms of Use, the CUBBITT model is CC BY-NC-SA 4.0.
 * **Not pushed.**
+
+## 2026-12-01 (A2) — #70: CodeQL green, v2.0.1-beta
+
+* Built on `72e8acc`, the re-pin commit that points the hub's reusables at `v1` = `8d0742d`
+  (atrium-project#98). Its CodeQL check failed on the one alert the config excludes (`py/xpath-injection`,
+  `utils.py:650`): `.github/workflows/codeql.yml` now passes
+  `config-file: ./.github/codeql/codeql-config.yml`, which `v1`'s reusable accepts.
+* `CITATION.cff` 2.0.1-beta, `date-released` 2026-12-02 (the planned tag day); `para_config.txt` `v2.0.1-beta`;
+  `service/openapi.json` re-exported (`info.version` only).
+* `CONTRIBUTING.md`: the Unreleased row is now v2.0.1-beta, with the invented samples, the contract fixes and
+  this PR's smaller changes added.
+* The in-place samples made again with 2.0.1-beta through LINDAT (`xml`: `XSD: 3/3`; `alto`): the translated
+  files and logs are byte-identical, and the new paradata (`261201-091349-cb80d9d3`, `261201-091416-e3ab4cca`)
+  replace the two `261130-*` files. Every SHA-512 in them matches its file. The ALTO run's paradata name the
+  log but not the translated page, as before (ALTO translation is research use).
+* ct2: still to be made on the cluster (`git rm -r data_samples/ct2_translated_files`, then the README's
+  command).
+* **Checks:** the suite (`-m "not slow" --cov`) 1191 passed, 4 skipped, coverage 85.74 % (floor 81); `check_version.py
+  --tag v2.0.1-beta --require-tag` OK; the hub's `workflow_lint.py` OK.
+* **Not pushed.**
