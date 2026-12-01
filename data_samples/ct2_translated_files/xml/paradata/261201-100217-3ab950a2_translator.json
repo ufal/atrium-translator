@@ -1,0 +1,171 @@
+{
+  "schema_version": "3.0",
+  "program": "translator",
+  "tool_version": "v2.0.1-beta",
+  "repository": "https://github.com/ufal/atrium-translator",
+  "runner_ref": "",
+  "docker_image": "",
+  "python_version": "3.11.4 (main, Jul 26 2023, 14:53:35) [GCC 11.3.0]",
+  "run_id": "261201-100217",
+  "run_uuid": "urn:uuid:3ab950a2-4282-4ecf-906c-13c6d04a42e1",
+  "run_agent": "",
+  "action_status": "completed",
+  "start_time": "2026-12-01T10:02:17.127141+00:00",
+  "end_time": "2026-12-01T10:02:31.558111+00:00",
+  "duration_seconds": 14.431,
+  "config": {
+    "source_lang": "cs",
+    "target_lang": "en",
+    "formats": "xml",
+    "mode": "metadata",
+    "output_mode": "replace",
+    "translation_backend": "ct2",
+    "xsd_url": "https://api.aiscr.cz/schema/amcr/2.2/amcr.xsd",
+    "xsd_strict": false,
+    "fast_align": false,
+    "chunk_limit": 4000,
+    "lang_id_model": "facebook/fasttext-language-identification",
+    "ct2_model_family": "eurollm",
+    "ct2_model": "eurollm-1.7b-int8",
+    "ct2_device": "cuda",
+    "ct2_compute_type": "int8_float16",
+    "default_source_lang": "cs",
+    "fasttext_confidence_threshold": 0.5,
+    "lang_id_min_letters": 20,
+    "lang_id_languages": [
+      "cs",
+      "en"
+    ],
+    "xsd_validation": {
+      "valid": 3,
+      "invalid": [],
+      "strict": false
+    }
+  },
+  "parameters": {
+    "xpaths": [
+      "//amcr:amcr/amcr:dokument/amcr:popis",
+      "//amcr:amcr/amcr:dokument/amcr:poznamka",
+      "//amcr:amcr/amcr:dokument/amcr:dokument_cast/amcr:neident_akce/amcr:lokalizace",
+      "//amcr:amcr/amcr:archeologicky_zaznam/amcr:akce/amcr:chranene_udaje/amcr:lokalizace_okolnosti",
+      "//amcr:amcr/amcr:archeologicky_zaznam/amcr:akce/amcr:chranene_udaje/amcr:souhrn_upresneni",
+      "//amcr:amcr/amcr:archeologicky_zaznam/amcr:dokumentacni_jednotka/amcr:komponenta/amcr:nalez_predmet/amcr:poznamka",
+      "//amcr:amcr/amcr:archeologicky_zaznam/amcr:dokumentacni_jednotka/amcr:komponenta/amcr:nalez_objekt/amcr:poznamka",
+      "//amcr:amcr/amcr:archeologicky_zaznam/amcr:lokalita/amcr:chranene_udaje/amcr:nazev",
+      "//amcr:amcr/amcr:archeologicky_zaznam/amcr:lokalita/amcr:chranene_udaje/amcr:popis",
+      "//amcr:amcr/amcr:archeologicky_zaznam/amcr:lokalita/amcr:chranene_udaje/amcr:poznamka"
+    ],
+    "translations": {
+      "C-000000102A": {
+        "source_lang": "cs",
+        "target_lang": "en",
+        "backend": "ct2",
+        "output_mode": "replace"
+      },
+      "C-L000000103": {
+        "source_lang": "cs",
+        "target_lang": "en",
+        "backend": "ct2",
+        "output_mode": "replace"
+      },
+      "C-TX-000000101": {
+        "source_lang": "cs",
+        "target_lang": "en",
+        "backend": "ct2",
+        "output_mode": "replace"
+      }
+    }
+  },
+  "inputs": [
+    {
+      "name": "amcr-fields.example.txt",
+      "sha512": "42bec91d8b2c5b9ffcbf2c8831005300105389de754f9cb3df7ea601eceb06e799a4cfae1e0cc3a547a02c41dec163f5f5985753a8793b1d40b9664802e26886",
+      "stored": false
+    },
+    {
+      "name": "metadata",
+      "sha512": "88df6b55b2712105d8a9c44302ba675cf37ad4fd547edff41d00ced48b749a8108f85677ec78a4178987d6dc6911380d285f91d04bda9eea1f506419616d12c2",
+      "media_type": "application/xml",
+      "stored": true
+    },
+    {
+      "name": "metadata",
+      "sha512": "f9b2d714477b864eb3f62dc808fcedc15a250b8dfb628daa69dd403a1d9c67719391feebca1e8f3e6753e555a1d112e17a4c08970a315fe4ccb5ee586789ec2f",
+      "media_type": "application/xml",
+      "stored": true
+    },
+    {
+      "name": "metadata",
+      "sha512": "77ccf0dfb5224cf0b063d9549c9ffa353ea79982bb49000a37c1d2ee904c3405af9c6e19e9fd4af0089240a0c78ffab88194414bc7716be68df4cae81050a7b8",
+      "media_type": "application/xml",
+      "stored": true
+    }
+  ],
+  "outputs": [
+    {
+      "name": "metadata-en",
+      "sha512": "c2071774cbfca5db4cf6bc56a2f9579c310add9957dcfc202b1864209921a472289be8fc73d0fc02a2e3cd1311195bb190973acce73c8582230ae1ecd8995525",
+      "media_type": "application/xml",
+      "stored": true
+    },
+    {
+      "name": "C-000000102A_log.csv",
+      "sha512": "1323cd7a6330f7b9a6c6461cafe20b00f84879e2dee58f68c5cf41249aa4d098d1a33fe2a8d2243b339876798d5b38d81d90b600c3cf31ecc73deb7077391214",
+      "media_type": "text/csv",
+      "stored": false
+    },
+    {
+      "name": "metadata-en",
+      "sha512": "7252f5b17ee5c6fd0e64979c8a23ece4847edbde383ac4595218f4acf14c052b3340c1c6b0c453a7e8f8247ab9e5e1260175ddb949b29179ec33d193323dff6b",
+      "media_type": "application/xml",
+      "stored": true
+    },
+    {
+      "name": "C-L000000103_log.csv",
+      "sha512": "19f6bcd6f121012ee5990a52a5ff662ae4b07dc5e3018d529efa61ce70f1d1fd170a07b4c3c6206832861f8d41dbe572dd1aaacea8ef380187d8a279dfb4a79b",
+      "media_type": "text/csv",
+      "stored": false
+    },
+    {
+      "name": "metadata-en",
+      "sha512": "3f88d5bf616a067cd624b0a3475ec42ce2bdcc71c6147c816f41a31fd4b25c80dfb095ac02161f7dc2a7ecb0a56c3fcf19b9856de60fbeb6b26f3e368a98ea4f",
+      "media_type": "application/xml",
+      "stored": true
+    },
+    {
+      "name": "C-TX-000000101_log.csv",
+      "sha512": "7935f787ffa4f453fdd7e1ad2763d211f080783040ab645a3d700f9515037cd8b3f5a37dbc37aaecfd14673194243f9c5e90bf2b7b78becbc5801f3219bbeaa7",
+      "media_type": "text/csv",
+      "stored": false
+    }
+  ],
+  "components": [
+    {
+      "name": "ctranslate2",
+      "license": "MIT",
+      "license_url": "https://opensource.org/license/mit/"
+    },
+    {
+      "name": "eurollm",
+      "license": "Apache-2.0",
+      "license_url": "https://www.apache.org/licenses/LICENSE-2.0"
+    }
+  ],
+  "statistics": {
+    "input_files_total": 3,
+    "successfully_processed": 3,
+    "skipped_files": 0,
+    "output_counts_by_type": {
+      "xml": 3,
+      "csv": 3,
+      "json": 0
+    },
+    "performance_per_minute": {
+      "xml": 12.4732,
+      "csv": 12.4732,
+      "json": 0.0
+    }
+  },
+  "skipped_files_detail": [],
+  "limits": []
+}
