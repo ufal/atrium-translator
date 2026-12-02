@@ -195,3 +195,100 @@ def test_exit_codes_are_distinct():
     """Each outcome a caller would branch on needs its own code."""
     assert len({EXIT_OK, EXIT_USAGE, EXIT_NO_INPUT, EXIT_FAILED}) == 4
     assert EXIT_OK == 0
+
+
+# ── what the run's paradata say, and URLs that cannot be downloaded (D13) ──────────────────────
+
+
+def _paradata(out):
+    import json
+
+    (path,) = (out / "paradata").glob("*_translator.json")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_a_failed_document_says_failed_in_the_paradata(isolated, monkeypatch):
+    """The run exited 3 while its paradata said `completed`."""
+    doc = isolated / "sample.alto.xml"
+    doc.write_text(_ALTO)
+    monkeypatch.setattr(main_module, "process_single_file", lambda **kwargs: (False, 0))
+
+    out = isolated / "out"
+    assert _run(monkeypatch, str(doc), "--alto", "--formats", "alto.xml", "-o", str(out)) == EXIT_FAILED
+    record = _paradata(out)
+    assert record["action_status"] == "failed"
+    assert record["error"] == "1 of 1 document(s) failed"
+
+
+def test_no_input_says_failed_in_the_paradata(isolated, monkeypatch):
+    empty = isolated / "empty"
+    empty.mkdir()
+    out = isolated / "out"
+    assert _run(monkeypatch, str(empty), "--alto", "--formats", "alto.xml", "-o", str(out)) == EXIT_NO_INPUT
+    assert _paradata(out)["action_status"] == "failed"
+
+
+def _url_list(isolated, monkeypatch, downloaded):
+    """A URL list of two records; *downloaded* says which of them download."""
+    urls = isolated / "urls.txt"
+    urls.write_text("https://api.aiscr.cz/id/C-TX-1\nhttps://api.aiscr.cz/id/C-TX-2\n", encoding="utf-8")
+    fields = isolated / "fields.txt"
+    fields.write_text("//amcr:nazev\n", encoding="utf-8")
+
+    def fetch(url, download_dir):
+        if url not in downloaded:
+            print(f"[ERROR] Failed to download {url}: offline")
+            return None
+        local = download_dir / f"{url.rsplit('/', 1)[-1]}.xml"
+        local.write_text(_AMCR, encoding="utf-8")
+        return local
+
+    monkeypatch.setattr(main_module, "fetch_xml_from_url", fetch)
+    seen = []
+    monkeypatch.setattr(
+        main_module, "process_single_file", lambda **kw: (seen.append(kw["file_path"].name), (True, 0))[1]
+    )
+    return urls, fields, seen
+
+
+def test_a_url_that_cannot_be_downloaded_fails_the_run(isolated, monkeypatch):
+    """It used to print `[ERROR] Failed to download` and be left out: the run exited 0."""
+    urls, fields, seen = _url_list(isolated, monkeypatch, downloaded={"https://api.aiscr.cz/id/C-TX-1"})
+    out = isolated / "out"
+    code = _run(monkeypatch, str(urls), "--xpaths", str(fields), "--formats", "xml,txt", "-o", str(out))
+    assert code == EXIT_FAILED
+    assert seen == ["C-TX-1.xml"], "the record that downloaded is still translated"
+    record = _paradata(out)
+    assert record["action_status"] == "failed"
+    assert record["statistics"]["input_files_total"] == 2
+    (skipped,) = record["skipped_files_detail"]
+    assert skipped["file"] == "C-TX-2" and "https://api.aiscr.cz/id/C-TX-2" in skipped["reason"]
+
+
+def test_a_url_list_whose_every_download_fails_is_a_failed_run_not_no_input(isolated, monkeypatch):
+    folder = isolated / "in"
+    folder.mkdir()
+    urls, fields, seen = _url_list(isolated, monkeypatch, downloaded=set())
+    urls.rename(folder / "urls.txt")
+    out = isolated / "out"
+    code = _run(monkeypatch, str(folder), "--xpaths", str(fields), "--formats", "xml,txt", "-o", str(out))
+    assert code == EXIT_FAILED
+    assert seen == []
+    record = _paradata(out)
+    assert record["action_status"] == "failed"
+    assert [entry["file"] for entry in record["skipped_files_detail"]] == ["C-TX-1", "C-TX-2"]
+
+
+def test_a_vocabulary_that_cannot_be_read_stops_the_run(isolated, monkeypatch):
+    """D13: the command line checked only that the file exists. One with a bad byte in row 3 was
+    applied with rows 1 and 2, after a warning, and the run exited 0."""
+    doc = isolated / "sample.alto.xml"
+    doc.write_text(_ALTO)
+    vocab = isolated / "vocabulary.csv"
+    vocab.write_bytes("source_lemma,target_translation\nkostel,church\n".encode() + b"hrob,gr\xe1ve\n")
+    _never_translate(monkeypatch)
+
+    out = isolated / "out"
+    code = _run(monkeypatch, str(doc), "--alto", "--vocabulary", str(vocab), "-o", str(out))
+    assert code == EXIT_USAGE
+    assert _paradata(out)["action_status"] == "failed"

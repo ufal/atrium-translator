@@ -141,10 +141,23 @@ class TestLoadVocabulary:
         p = self._write(tmp_path, "  hrad  ,  castle  \n")
         assert load_vocabulary(p) == {"hrad": "castle"}
 
-    def test_missing_file_warns_and_returns_empty(self, tmp_path, capsys):
-        result = load_vocabulary(tmp_path / "nope.csv")
-        assert result == {}
-        assert "[WARN]" in capsys.readouterr().out
+    def test_a_missing_file_raises(self, tmp_path):
+        """D13: it used to warn and return {}, and the run went on without its vocabulary."""
+        from processors.vocab import VocabularyError
+
+        with pytest.raises(VocabularyError, match="nope.csv"):
+            load_vocabulary(tmp_path / "nope.csv")
+
+    def test_a_file_that_cannot_be_read_to_the_end_raises(self, tmp_path):
+        """D13: a byte that is not UTF-8 in row 3 used to return rows 1 and 2, after a warning."""
+        from processors.vocab import VocabularyError, load_vocabulary_records
+
+        p = tmp_path / "vocab.csv"
+        p.write_bytes("hrad,castle\nkostel,church\n".encode() + b"hrob,gr\xe1ve\n")
+        with pytest.raises(VocabularyError, match="cannot be read"):
+            load_vocabulary(p)
+        with pytest.raises(VocabularyError):
+            load_vocabulary_records(p)
 
     def test_duplicate_keys_last_wins(self, tmp_path):
         p = self._write(tmp_path, "hrad,castle\nHRAD,fortress\n")

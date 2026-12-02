@@ -107,8 +107,9 @@ envelope.
 
 **Straight from AMČR.** An input can be a `.txt` file of URLs, such as the OAI-PMH `GetRecord` requests in
 [amcr-inputs.txt](../amcr-inputs.txt). Each is downloaded to `--download-dir` (default `<output>/downloaded_inputs`)
-under a file name reduced to letters, digits, `-` and `_`, and translated like a local file. `txt` must be among the
-formats:
+under a file name reduced to letters, digits, `-` and `_`, and translated like a local file. A URL that cannot be
+downloaded fails the run (exit 3) and is listed as skipped in the paradata; the other records are still translated.
+`txt` must be among the formats:
 
 ```bash
 python main.py amcr-inputs.txt --xpaths amcr-fields.example.txt --formats xml,txt \
@@ -245,8 +246,8 @@ python main.py amcr-inputs.txt --xpaths amcr-fields.example.txt \
 vocabulary = data_samples/vocabulary.csv
 ```
 
-A `--vocabulary` path that does not exist stops the run (exit 1); a config.txt key that names a missing file is
-ignored. Clear `vocabulary =` in config.txt to translate without one.
+A `--vocabulary` path that does not exist, or a vocabulary that cannot be read to the end, stops the run (exit 1); a
+config.txt key that names a missing file is ignored. Clear `vocabulary =` in config.txt to translate without one.
 The service applies a vocabulary only when the deployment sets `VOCABULARY_PATH`.
 
 With the `lindat` backend the terms are protected by Tag-and-Protect, which calls UDPipe to match single words by
@@ -394,7 +395,7 @@ curl --fail-with-body -sS -X POST localhost:8000/translate \
 ```
 
 `xpaths` is the field list, one XPath per line: `-F "xpaths=<FILE"` sends a file's content as the field. Without it
-a metadata record is refused (422, `cause` `missing_xpaths`), and so is a list with an XPath that cannot be evaluated (422, `cause` `invalid_xpaths`; on the command line, exit 2), before anything is translated.
+a metadata record is refused (422, `cause` `missing_xpaths`), and so is a list with an XPath that cannot be evaluated (422, `cause` `invalid_xpaths`; on the command line, exit 1), before anything is translated.
 
 `output_mode=append` works the same way, but its AMČR output does not validate against AMČR 2.2 (above).
 `is_alto`, `source_lang`, `target_lang`, `output_mode`, `response_format`, `fast_align`, `include_record`,

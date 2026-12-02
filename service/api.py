@@ -59,7 +59,7 @@ from processors.language import (
     language_pair_problem,
     normalise_lang_code,
 )
-from processors.vocab import load_vocabulary_records
+from processors.vocab import VocabularyError, load_vocabulary_records
 from tool_limits import LIMITS, MAX_UPLOAD, max_request_mb
 from utils import (
     DEFAULT_OUTPUT_MODE,
@@ -392,7 +392,12 @@ def _resolve_vocabulary(path_value: str) -> tuple[Optional[Path], Optional[dict]
             f"VOCABULARY_PATH={path_value!r} does not resolve to a file (looked at {candidate}). Point it at a "
             "vocabulary CSV such as data_samples/vocabulary.csv, or unset it to translate without a vocabulary."
         )
-    records = load_vocabulary_records(candidate)
+    try:
+        records = load_vocabulary_records(candidate)
+    except VocabularyError as exc:
+        # Read in part, or not at all: the service stops, as for a missing file (D13). It used to
+        # start with the rows read before the error, after a warning.
+        raise RuntimeError(f"VOCABULARY_PATH={path_value!r}: {exc}. Fix the file, or unset the variable.") from exc
     if not records:
         raise RuntimeError(
             f"VOCABULARY_PATH={path_value!r} ({candidate}) holds no term pair "

@@ -251,8 +251,12 @@ class TestLoadVocabulary:
         vocab = bare_translator._load_vocabulary(p)
         assert "nález" in vocab and "Nález" not in vocab
 
-    def test_missing_file_returns_empty_dict(self, bare_translator, tmp_path):
-        assert bare_translator._load_vocabulary(tmp_path / "nope.csv") == {}
+    def test_missing_file_raises(self, bare_translator, tmp_path):
+        """D13: a vocabulary that cannot be read stops the backend; it used to load as {}."""
+        from processors.vocab import VocabularyError
+
+        with pytest.raises(VocabularyError):
+            bare_translator._load_vocabulary(tmp_path / "nope.csv")
 
     def test_multiword_phrase_stored_verbatim(self, bare_translator, tmp_path):
         p = tmp_path / "v.csv"

@@ -349,6 +349,13 @@ def test_dash_o_with_one_file_names_the_translated_file(stub, monkeypatch, tmp_p
     assert b'CONTENT="EN"' in target.read_bytes()
 
 
+class _MergingStub(StubBackend):
+    """Translates a column of five cells with one repeated cell merged: four words for five lines."""
+
+    def translate(self, text, src_lang, tgt_lang="en"):
+        return "\n".join("EN:12 76 56 97" if line == "12 76 76 56 97" else f"EN {line}" for line in text.split("\n"))
+
+
 def test_a_txt_in_a_folder_is_a_url_list_not_xml(stub, monkeypatch, tmp_path):
     folder = tmp_path / "in"
     folder.mkdir()

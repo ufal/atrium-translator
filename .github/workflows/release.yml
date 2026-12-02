@@ -96,6 +96,9 @@ jobs:
       # the batch image, so no runnable API image was published and there was nothing
       # for ARÚP/ARÚB to deploy. Only `api` is probed — `base` is a batch CLI.
       build-targets: '["base", "api"]'
+      # The test job fails when more than 4 tests skip: the pull-request run's count on 2026-12-01
+      # (the reasons are in its summary). Lower it when a skip goes; never raise it to pass a run.
+      max-skips: 4
       probe-targets: '["api"]'
       # atrium-project#72: `api` is this stage's production image, the one AMČR pins; its
       # first-party files are declared in .github/production-image.json and checked by
