@@ -553,6 +553,17 @@ def test_unusable_vocabulary_path_stops_startup(tmp_path, content):
         _resolve_vocabulary(str(vocab))
 
 
+def test_a_vocabulary_that_cannot_be_read_stops_startup(tmp_path):
+    """D13: only an empty result was refused, so a file with a bad byte in row 3 started the service
+    with rows 1 and 2 after a warning."""
+    from service.api import _resolve_vocabulary
+
+    vocab = tmp_path / "vocabulary.csv"
+    vocab.write_bytes("source_lemma,target_translation\nkostel,church\n".encode() + b"hrob,gr\xe1ve\n")
+    with pytest.raises(RuntimeError, match="VOCABULARY_PATH.*cannot be read"):
+        _resolve_vocabulary(str(vocab))
+
+
 def test_info_reports_the_vocabulary_in_use():
     vocabulary = {"file": "vocabulary.csv", "terms": 2, "with_description": 1, "sha256": "0" * 64}
     with patch("service.api.models", {"vocabulary_info": vocabulary}):

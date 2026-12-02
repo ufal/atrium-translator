@@ -1226,3 +1226,25 @@ Documentation only; no code, test or configuration change.
 * **Checks:** the suite (`-m "not slow" --cov`) 1191 passed, 4 skipped, coverage 85.74 % (floor 81); `check_version.py
   --tag v2.0.1-beta --require-tag` OK; the hub's `workflow_lint.py` OK.
 * **Not pushed.**
+
+## 2026-12-02 — v2.0.1-beta, round 5: failed downloads and vocabularies fail; ct2 logs' bytes back
+
+* **The 2.1.0 work folded into v2.0.1-beta** (decided 12-01): the D13 sweep's translator findings (9, 25, 30).
+  Implemented by a delegated agent, reviewed here.
+* **9:** a failed download is logged as skipped and counted in `failed_files`, so the run exits 3 (also when every
+  download failed). **25:** `processors/vocab.py` raises `VocabularyError` on any read error; the command line refuses
+  the run (exit 1, paradata `failed`), the service stops at startup naming `VOCABULARY_PATH`. **30:** `fail()` before
+  `finalize()` on failed files and on the exit-2 "no input" path.
+* **34 (ALTO alignment), not taken:** the agent's `alto_approx_alignment` note labelled the approximately placed lines
+  `split`, which they are not, and the paradata have no other non-failing effect; ALTO translation is research use.
+  Removed here; the status stays in the CSV log, and the missing effect goes to #84.
+* **Here (earlier):** the three ct2 `_log.csv` files carry the CRLF line ends their run wrote (`997af4f` had converted
+  them; 7 of 10 entries named no file), and `tests/test_sample_paradata.py` checks every sample against its paradata.
+  **CI:** `max-skips: 4`.
+* **Checks:** the suite 1205 passed, 4 skipped, coverage 85.93 % (floor 81); ruff clean; every sample entry matches
+  (10/10, 3/3, 11/11).
+* **Not pushed.**
+
+* `date-released` is 2026-12-03, the planned tag day (was 2026-12-02).
+* An XPath that cannot be evaluated exits 1 (`EXIT_USAGE`, through `_refused`), not 2: `docs/usage.md`,
+  `docs/reference/cli.md` and the v2.0.1-beta CONTRIBUTING row said 2 (found while checking the Galaxy wrapper).
