@@ -94,7 +94,7 @@ loaded, nothing is detected and rules 2–4 decide; the service reports it on `G
 Each document logs one line of what happened, as a warning when FastText guesses were overridden:
 
 ```text
-MTX201501307_anon: source language — document cs (detected, FastText top guess cs 0.97);
+report-1953: source language — document cs (detected, FastText top guess cs 0.97);
   blocks: cs 1193 (hint 988, context 158, detected 47); FastText guesses not used: eo×11, bod×6, swh×6, krc×5, yue×3.
 ```
 

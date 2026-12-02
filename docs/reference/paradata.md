@@ -6,7 +6,7 @@ each field means, and which schema the document record follows. What the records
 
 ## The paradata record
 
-The batch CLI writes a **run-level** JSON provenance record after every run, named `YYMMDD-HHmmss_translator.json`,
+The batch CLI writes a **run-level** JSON provenance record after every run, named `YYMMDD-HHmmss-<8 hex>_translator.json`,
 into `paradata/` in the run's output directory, beside the translated files. The two AMČR replace folders under
 [data_samples/](../../data_samples/README.md) hold the records of their sample runs in `paradata/`. The `/translate`
 service writes no
@@ -46,7 +46,7 @@ the component licences with [para_licenses.py](../../para_licenses.py). Every fi
 | `run_id`                            | the timestamp identifier of the run, also the file's name                                                                                                                                                                        |
 | `run_uuid`                          | `urn:uuid:…`, minted when the run starts: the `@id` of the run's `CreateAction`                                                                                                                                                  |
 | `run_agent`                         | the operating organisation's IRI (`ATRIUM_RUN_AGENT`), or empty                                                                                                                                                                  |
-| `action_status`                     | `completed`, or `failed` with `error` when a limit left content untranslated or the run raised; a document that failed (a strict XSD failure included) is in `skipped_files_detail`                                              |
+| `action_status`                     | `completed`, or `failed` with `error` when the run exits non-zero: refused, no input, a failed document (a strict XSD failure or a failed download too; in `skipped_files_detail`), content left untranslated, an error          |
 | `inputs`, `outputs`                 | by AMČR distribution name and SHA-512: `metadata` in and `metadata-en` out for a metadata record; `original` in for ALTO (research use, no stored output)                                                                        |
 | `parameters`                        | what shaped the output: `xpaths` (the field list), `detected_kind` per document when the root element decided the mode, and `translations` per document (the language pair, the backend, the output mode, the language detected) |
 | `components`                        | each component the run used with its own licence or terms, as facts ([licences.md](licences.md)); nothing is combined into one licence                                                                                           |
@@ -109,8 +109,7 @@ Abridged, from a metadata run with LINDAT and the vocabulary:
 ```
 
 The records committed in `data_samples/in-place_translated_files/xml/paradata/` and
-`data_samples/ct2_translated_files/xml/paradata/` are paradata 3.0, as a run of this version writes them. The ALTO
-and append folders keep no paradata: their earlier records predate paradata 3.0 (git history up to `v1.7.8-beta`).
+`data_samples/in-place_translated_files/alto/paradata/` are paradata 3.0, as a run of this version writes them.
 
 ## The record schema
 

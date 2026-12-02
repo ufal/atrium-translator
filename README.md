@@ -48,7 +48,7 @@ git clone -b agent-skill https://github.com/ufal/atrium-translator.git
 cd atrium-translator
 
 bash scripts/server.sh                                                        # start the server
-python3 scripts/atrium_translate.py small_data_samples/C-202000543A-DT-27.xml \
+python3 scripts/atrium_translate.py small_data_samples/C-TX-000000101.xml \
     --xpaths amcr-fields.example.txt
 ```
 

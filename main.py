@@ -46,6 +46,7 @@ from utils import (
     DEFAULT_OUTPUT_MODE,
     OUTPUT_MODES,
     XML_KIND_ALTO,
+    invalid_xpaths,
     load_xsd,
     normalize_output_mode,
     process_alto_xml,
@@ -985,6 +986,14 @@ def main() -> int:
                     "it lists: pass --xpaths with a file of XPaths, one per line."
                 )
                 return _refused(_logger)
+        bad_xpaths = invalid_xpaths(xpaths_list)
+        if bad_xpaths:
+            listed = "; ".join(f"{xpath!r}: {reason}" for xpath, reason in bad_xpaths)
+            print(
+                f"[ERROR] The field list {args.xpaths} has XPath(s) that cannot be evaluated: {listed}. "
+                "Fix them (the prefixes are amcr: and oai:); nothing was translated."
+            )
+            return _refused(_logger)
         if xpaths_list:
             # The field list shaped every metadata translation of the run: a parameter.
             _logger.set_parameter("xpaths", xpaths_list)
@@ -1018,9 +1027,14 @@ def main() -> int:
             return _refused(_logger)
         # Imported here, like the paradata config's backend imports: the module is the LINDAT client.
         from processors.translator import TranslationError
+        from processors.vocab import VocabularyError
 
         try:
             translator = get_backend(args.backend, vocab_path=args.vocabulary)
+        except VocabularyError as exc:
+            # Read by the backend: a vocabulary read in part, or not at all, stops the run (D13).
+            print(f"[ERROR] {exc}. Fix the file, or clear `vocabulary =` in config.txt to translate without one.")
+            return _refused(_logger)
         except (TranslationError, ValueError) as exc:
             print(f"[ERROR] The {args.backend or 'lindat'} backend cannot start: {exc}")
             return _refused(_logger)
@@ -1099,6 +1113,17 @@ def main() -> int:
         # ── Collect files to process ───────────────────────────────────
         files_to_process: list[Path] = []
         allowed_formats = [fmt.strip() for fmt in args.formats.split(",")]
+        # A URL that cannot be downloaded fails the run, as a document that cannot be translated does
+        # (D13): it is listed as skipped in the paradata. It used to be left out without a trace.
+        failed_downloads: list[str] = []
+
+        def download(url: str, download_dir: Path) -> None:
+            local_file = fetch_xml_from_url(url, download_dir)
+            if local_file:
+                files_to_process.append(local_file)
+            else:
+                _logger.log_skip(url, f"the download of {url} failed")
+                failed_downloads.append(url)
 
         if input_path.is_file() and input_path.suffix == ".txt" and "txt" in allowed_formats:
             print("[INFO] Text file detected – reading URLs …")
@@ -1110,9 +1135,7 @@ def main() -> int:
 
             for url in urls:
                 print(f"[INFO] Downloading: {url}")
-                local_file = fetch_xml_from_url(url, download_dir)
-                if local_file:
-                    files_to_process.append(local_file)
+                download(url, download_dir)
 
         elif input_path.is_dir():
             for fmt in allowed_formats:
@@ -1135,9 +1158,7 @@ def main() -> int:
                     ]
                     print(f"[INFO] {url_list.name}: a list of {len(urls)} URL(s), downloaded, not read as XML.")
                     for url in urls:
-                        local_file = fetch_xml_from_url(url, download_dir)
-                        if local_file:
-                            files_to_process.append(local_file)
+                        download(url, download_dir)
 
             # `formats = xml` also matches `*.alto.xml`. In metadata mode an ALTO file
             # matches none of the XPath targets, so it used to be "translated" into an
@@ -1162,13 +1183,15 @@ def main() -> int:
             else:
                 print(f"[WARN] Input file '{input_path.name}' does not match allowed formats: {args.formats}")
 
-        if not files_to_process:
+        if not files_to_process and not failed_downloads:
             print(f"[WARN] No files found matching allowed formats ({args.formats}).")
+            # A non-zero exit: the paradata say failed, not completed with nothing in them (D13).
+            _logger.fail(f"no input matched the allowed formats ({args.formats})")
             return EXIT_NO_INPUT
 
         # ── Process each file ──────────────────────────────────────────
-        total_inputs = len(files_to_process)
-        failed_files: list[str] = []
+        total_inputs = len(files_to_process) + len(failed_downloads)
+        failed_files: list[str] = list(failed_downloads)
         detected_kinds: dict[str, str] = {}
 
         for i, file_path in enumerate(files_to_process, 1):
@@ -1276,6 +1299,9 @@ def main() -> int:
         # Re-create it so the record of a finished run is always written. (Belongs in
         # the vendored atrium_paradata.finalize too; that file is hub-owned.)
         os.makedirs(_logger.paradata_dir, exist_ok=True)
+        if failed_files:
+            # The run exits 3 below: its paradata say failed, not completed (D13).
+            _logger.fail(f"{len(failed_files)} of {total_inputs} document(s) failed")
         _logger.finalize(input_total=total_inputs)
 
     print(f"\n{'=' * 60}")

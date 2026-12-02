@@ -44,6 +44,11 @@ _EXTRA_FIELDS = ("source", "source_id", "uri")
 _NAMED_FIELDS = ("description",)
 
 
+class VocabularyError(ValueError):
+    """The vocabulary file cannot be read. A run or a service configured with it stops: a
+    vocabulary applied in part, or not at all, would change the translations without a trace (D13)."""
+
+
 class VocabRecord(NamedTuple):
     """One vocabulary row.  Provenance fields are ``""`` when not in the file."""
 
@@ -84,8 +89,10 @@ def load_vocabulary_records(path: Union[str, Path]) -> dict:
     """Load a ``{source_lemma_lower: VocabRecord}`` mapping from *path*.
 
     Parsing rules are those of :func:`load_vocabulary` (same header detection,
-    same lower-cased keys, same tolerant row handling, same warn-and-continue on
-    an unreadable file); the difference is only how much of the row is kept.
+    same lower-cased keys, same tolerant row handling); the difference is only how
+    much of the row is kept. A file that cannot be read, wholly or in part (a missing
+    file, a byte that is not UTF-8), raises :class:`VocabularyError`: it used to print
+    a warning and return the rows read before the error.
     """
     records: dict = {}
     try:
@@ -108,8 +115,8 @@ def load_vocabulary_records(path: Union[str, Path]) -> dict:
                         _cell(row, extra.get("uri")),
                         _cell(row, extra.get("description")),
                     )
-    except Exception as e:
-        print(f"[WARN] Could not load vocabulary from '{path}': {e}")
+    except (OSError, UnicodeDecodeError, csv.Error) as e:
+        raise VocabularyError(f"The vocabulary {path} cannot be read: {e}") from e
     return records
 
 
@@ -121,8 +128,8 @@ def load_vocabulary(path: Union[str, Path]) -> dict:
     * Rows with fewer than two columns are ignored.
     * Any column past the second is ignored here — see
       :func:`load_vocabulary_records` to read the provenance columns too.
-    * A missing/unreadable file yields an empty dict (with a warning) rather than
-      raising, so a bad vocab path never aborts a run.
+    * A missing or unreadable file raises :class:`VocabularyError`: a run never goes on
+      with part of its vocabulary, or none.
     """
     return {key: rec.target_translation for key, rec in load_vocabulary_records(path).items()}
 

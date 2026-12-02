@@ -6,22 +6,22 @@ For users and reviewers who read what a run produced. It answers which files a r
 files, and the same record and log when the request sends a record or asks for them (`document_json`, `include_log`;
 [service/README.md](../../service/README.md#response)).
 
-| Output              | Name                                                                 | Contents                                                                                         |
-|---------------------|----------------------------------------------------------------------|--------------------------------------------------------------------------------------------------|
-| Translated document | `<stem>_<target_lang><suffix>`, e.g. `MTX201501307_anon_en.alto.xml` | the same document, the same tags and coordinates; the text translated or the translation added   |
-| Translation log     | `<file>_log.csv`                                                     | one row per ALTO line or metadata field ([below](#translation-logs))                             |
-| Document record     | `<doc_id>.document.json`, or `--document-json-out`                   | only when `--document-json` gave one: that record, nothing added ([below](#the-document-record)) |
-| Paradata            | `paradata/YYMMDD-HHmmss_translator.json` in the output directory     | the run's provenance ([paradata.md](paradata.md))                                                |
-| RO-Crate            | `ro-crate-metadata.json`                                             | only from `atrium_rocrate.py`'s own CLI, run over finished records                               |
+| Output              | Name                                                                     | Contents                                                                                         |
+|---------------------|--------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------|
+| Translated document | `<stem>_<target_lang><suffix>`, e.g. `sample_en.alto.xml`                | the same document, the same tags and coordinates; the text translated or the translation added   |
+| Translation log     | `<file>_log.csv`                                                         | one row per ALTO line or metadata field ([below](#translation-logs))                             |
+| Document record     | `<doc_id>.document.json`, or `--document-json-out`                       | only when `--document-json` gave one: that record, nothing added ([below](#the-document-record)) |
+| Paradata            | `paradata/YYMMDD-HHmmss-<8 hex>_translator.json` in the output directory | the run's provenance ([paradata.md](paradata.md))                                                |
+| RO-Crate            | `ro-crate-metadata.json`                                                 | only from `atrium_rocrate.py`'s own CLI, run over finished records                               |
 
-The sample outputs in [data_samples/](../../data_samples/README.md) show the translated documents and logs in both
-output modes. The two AMČR replace folders were made with this version and carry their paradata; none of the folders
-carries a record, since a run writes one only when `--document-json` gives it.
+The sample outputs in [data_samples/](../../data_samples/README.md) show the translated documents and logs of a
+`replace` run, for invented AMČR-shaped records and a synthetic ALTO page. Both folders were made with this version and
+carry their paradata; neither carries a record, since a run writes one only when `--document-json` gives it.
 
 ## Translation logs
 
 A **per-document** CSV for every processed XML file, named `<original_filename>_log.csv` (for example
-[MTX201501307_anon_log.csv](../../data_samples/in-place_translated_files/alto/MTX201501307_anon_log.csv)), written to
+[C-TX-000000101_log.csv](../../data_samples/in-place_translated_files/xml/C-TX-000000101_log.csv)), written to
 the output directory beside the translated XML, for line-by-line review.
 
 | Column               | ALTO value                                            | Metadata value              |

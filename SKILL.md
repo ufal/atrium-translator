@@ -64,15 +64,15 @@ first-run warmup.
 ### 2. Translate
 
 ```bash
-# AMČR metadata record, Czech → English, the fields of the job's list (saves C-202000543A-DT-27_en.xml)
-python3 scripts/atrium_translate.py small_data_samples/C-202000543A-DT-27.xml --xpaths amcr-fields.example.txt \
+# AMČR metadata record, Czech → English, the fields of the job's list (saves C-TX-000000101_en.xml)
+python3 scripts/atrium_translate.py small_data_samples/C-TX-000000101.xml --xpaths amcr-fields.example.txt \
     --source-lang cs
 
 # Translated XML to stdout (for piping)
-python3 scripts/atrium_translate.py small_data_samples/C-202000543A-DT-27.xml --xpaths amcr-fields.example.txt -o -
+python3 scripts/atrium_translate.py small_data_samples/C-TX-000000101.xml --xpaths amcr-fields.example.txt -o -
 
 # ALTO page, for research: autodetect the source, translate to English (saves ..._en.alto.xml)
-python3 scripts/atrium_translate.py small_data_samples/MTX201501307_anon.alto.xml
+python3 scripts/atrium_translate.py small_data_samples/sample.alto.xml
 
 # Discover capabilities and limits
 python3 scripts/atrium_translate.py --info

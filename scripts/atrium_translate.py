@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency client for the ATRIUM Translator API (release 2.0.0-beta).
+"""Zero-dependency client for the ATRIUM Translator API (release 2.0.1-beta).
 
 Uploads AMČR metadata records (or, for research, ALTO pages) to a running instance of the FastAPI
 service in `service/api.py` and saves the translated XML the server returns (local server by default,

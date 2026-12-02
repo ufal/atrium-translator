@@ -633,6 +633,26 @@ def validate_xml_with_xsd(xml_tree, xmlschema: "etree.XMLSchema") -> tuple:
 _AMCR_NS_FALLBACK = "https://api.aiscr.cz/schema/amcr/2.2/"
 
 
+#: The prefixes a field list may use: AMČR's and the OAI-PMH envelope's, as `_resolve_namespaces` maps them.
+XPATH_PREFIXES = {"amcr": _AMCR_NS_FALLBACK, "oai": _OAI_NS}
+
+
+def invalid_xpaths(xpaths) -> list:
+    """The XPaths of a field list that cannot be evaluated, each with lxml's reason: a syntax error, or a
+    prefix other than ``amcr`` and ``oai``. A list naming such a field is refused before anything is
+    translated (D13): skipping the field would hand back a record with a requested field left in the
+    source language and a run that says it succeeded. An XPath that is valid but matches nothing in a
+    record is not an error: the record simply lacks that field."""
+    probe = etree.Element("probe")
+    problems = []
+    for xpath in xpaths:
+        try:
+            etree.XPath(xpath, namespaces=XPATH_PREFIXES)(probe)
+        except etree.XPathError as exc:
+            problems.append((xpath, str(exc)))
+    return problems
+
+
 def _resolve_namespaces(root) -> dict:
     xpath_ns: dict = {}
 
@@ -923,7 +943,9 @@ def process_metadata_xml(
                     row[4] = translated
 
             except etree.XPathError as e:
-                logger.warning("%s: XPath error for '%s': %s", log_doc_id, xpath, e)
+                # The list is checked before the run (`invalid_xpaths`), so this is a field the record
+                # cannot answer: fail the document rather than skip a requested field (D13).
+                raise ValueError(f"{log_doc_id}: the XPath {xpath!r} cannot be evaluated: {e}") from e
 
         if flagged:
             appended += _rerun_flagged_metadata(flagged, translator, tgt_lang, output_mode, log_doc_id)
