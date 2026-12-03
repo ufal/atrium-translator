@@ -173,6 +173,7 @@ def translate_file(
     is_alto: Optional[bool],
     document_json: Optional[Path] = None,
     xpaths: Optional[str] = None,
+    fast_align: bool = False,
 ):
     """Upload one XML (and an optional record, and the field list) to POST /translate.
 
@@ -193,6 +194,8 @@ def translate_file(
     params = {"source_lang": source_lang, "target_lang": target_lang}
     if is_alto is not None:  # unset: the root element decides
         params["is_alto"] = str(is_alto).lower()
+    if fast_align:  # ALTO only: placement by word count rather than a refusal
+        params["fast_align"] = "true"
     query = urllib.parse.urlencode(params)
     files = {"file": path}
     if document_json is not None:
@@ -245,6 +248,12 @@ def main() -> None:
         action="store_const",
         const=False,
         help="treat input as a metadata record (default: the root element decides)",
+    )
+    parser.add_argument(
+        "--fast-align",
+        action="store_true",
+        help="ALTO only: place a line's words by word count when its own translation cannot place them "
+        "(default: the server refuses the page, 422 limit_exceeded)",
     )
     parser.add_argument(
         "--xpaths",
@@ -331,6 +340,7 @@ def main() -> None:
             is_alto=args.alto,
             document_json=document_json_path,
             xpaths=xpaths_text,
+            fast_align=args.fast_align,
         )
         if content is None:
             continue

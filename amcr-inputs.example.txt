@@ -1,0 +1,7 @@
+# An example list of AMČR record URLs: one OAI-PMH GetRecord URL per line (lines that do not start
+# with "http" are ignored). The three ids are the invented sample records of data_samples/my_documents/;
+# AMČR answers each with the OAI-PMH error idDoesNotExist, which fails the run (exit 3). Copy the file
+# and put the ids of your own records in it.
+https://api.aiscr.cz/2.2/oai?verb=GetRecord&metadataPrefix=oai_amcr&identifier=https://api.aiscr.cz/id/C-TX-000000101
+https://api.aiscr.cz/2.2/oai?verb=GetRecord&metadataPrefix=oai_amcr&identifier=https://api.aiscr.cz/id/C-000000102A
+https://api.aiscr.cz/2.2/oai?verb=GetRecord&metadataPrefix=oai_amcr&identifier=https://api.aiscr.cz/id/C-L000000103

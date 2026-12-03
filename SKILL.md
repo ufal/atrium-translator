@@ -120,9 +120,12 @@ reachability) and server logs; do not loop.
 first, and tell the user you did so.
 6. Validate the returned XML parses before handing it downstream; report the
 output path rather than inlining large XML into the conversation.
-7. Do not bypass the API by importing the pipeline code directly; the service records each call as paradata
+7. ALTO (research): a page with a line whose own translation cannot place its words is refused (422
+`limit_exceeded`). `--fast-align` places such lines by word count instead; say so when you use it, since the word
+positions are then approximate.
+8. Do not bypass the API by importing the pipeline code directly; the service records each call as paradata
 (program `translator`, returned beside a record), so translations stay traceable even when invoked by an agent.
-8. LINDAT's terms: outputs made through LINDAT's services are not published until their terms are settled
+9. LINDAT's terms: outputs made through LINDAT's services are not published until their terms are settled
 (atrium-project#78); say so when the user intends to publish a translation.
 
 ## Acknowledgements & Citations 🙏
