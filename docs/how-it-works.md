@@ -240,10 +240,12 @@ Per `TextBlock` (`process_alto_xml` and `_align_tokens_to_lines` in `utils.py`):
    - `_align_block` divides the Pass-1 block tokens into one bucket per line. An anchor is used only if it is a
      plausible translation **of its own source line**; then a sliding window of ±50 % around the anchor's word
      count picks the split point that maximises `difflib.SequenceMatcher` similarity against the anchor. A line
-     whose anchor is empty, looping, runaway or truncated instead gets a **share of the remaining tokens in
-     proportion to the remaining source word counts** (logged `approx_alignment`), so one bad anchor can neither
-     starve nor flood its neighbours. No line with source text is left empty while tokens remain, and the **last
-     line with source text** takes the remainder.
+     whose anchor is empty, looping, runaway or truncated after the re-run could only get a **share of the
+     remaining tokens in proportion to the remaining source word counts**. Exact placement was asked for, so the
+     job fails instead (D13, the `TRANSLATION_RERUN_ROUNDS` limit, `skipped`: exit 3, 422), as for a line kept in
+     the source language; until v2.0.2-beta such a line was placed by word count and logged `approx_alignment`.
+     No line with source text is left empty while tokens remain, and the **last line with source text** takes the
+     remainder.
    - A block whose translation has **fewer words than it has lines of text** cannot be split at all: a split only
      cuts the translation, never inserts into it, so every line after a missing word would show its neighbour's
      text and the last lines none. That is a table column whose repeated cells the model merged (page 76 of the

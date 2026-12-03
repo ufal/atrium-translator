@@ -634,3 +634,38 @@ def test_fetch_xml_from_url_failure(
     )
 
     assert result is None
+
+
+# An OAI-PMH repository answers an unknown record id with HTTP 200 and an <error> (D13).
+_OAI = (
+    b'<?xml version="1.0" encoding="UTF-8"?>'
+    b'<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">'
+    b"<responseDate>2026-12-03T10:00:00Z</responseDate>"
+    b'<request verb="GetRecord">https://api.aiscr.cz/2.2/oai</request>'
+)
+_OAI_URL = (
+    "https://api.aiscr.cz/2.2/oai?verb=GetRecord&metadataPrefix=oai_amcr"
+    "&identifier=https://api.aiscr.cz/id/C-TX-000000101"
+)
+
+
+def _oai_response(monkeypatch, body: bytes):
+    response = MagicMock()
+    response.content = _OAI + body + b"</OAI-PMH>"
+    response.raise_for_status.return_value = None
+    monkeypatch.setattr(main.requests, "get", MagicMock(return_value=response))
+
+
+def test_fetch_xml_from_url_refuses_an_oai_pmh_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
+    """It used to be saved and translated as if it were the record; it is a failed download now
+    (None: the run counts a failed file and exits 3), and nothing is saved."""
+    _oai_response(monkeypatch, b'<error code="idDoesNotExist">No matching identifier</error>')
+    assert main.fetch_xml_from_url(_OAI_URL, tmp_path) is None
+    assert list(tmp_path.iterdir()) == []
+    assert "OAI-PMH error (idDoesNotExist: No matching identifier)" in capsys.readouterr().out
+
+
+def test_fetch_xml_from_url_keeps_an_oai_pmh_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _oai_response(monkeypatch, b"<GetRecord><record><header/><metadata/></record></GetRecord>")
+    result = main.fetch_xml_from_url(_OAI_URL, tmp_path)
+    assert result == tmp_path / "C-TX-000000101.xml" and result.is_file()

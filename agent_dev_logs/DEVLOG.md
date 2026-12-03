@@ -1248,3 +1248,21 @@ Documentation only; no code, test or configuration change.
 * `date-released` is 2026-12-03, the planned tag day (was 2026-12-02).
 * An XPath that cannot be evaluated exits 1 (`EXIT_USAGE`, through `_refused`), not 2: `docs/usage.md`,
   `docs/reference/cli.md` and the v2.0.1-beta CONTRIBUTING row said 2 (found while checking the Galaxy wrapper).
+
+## 2026-12-03 — atrium-project#84, #16: exact ALTO placement, OAI-PMH errors, invented ids (`v2-beta-d13`)
+
+* **The open items of round 5,** decided with the user on 12-02: approximate placement fails unless `--fast-align`
+  chose it; no new paradata effect.
+* **`utils._finalize_alto_block`:** with line anchors (no `--fast-align`), lines whose words could only be spread by
+  word count note `TRANSLATION_RERUN_ROUNDS` `skipped` (`_note_lines_approximated`), so the file fails: exit 3, 422
+  `limit_exceeded`. With `--fast-align` they stay `approx_alignment` in the CSV log.
+* **`main.fetch_xml_from_url`:** an OAI-PMH `<error>` answer (HTTP 200) raises, so it is a failed download (exit 3).
+  Found while replacing the URL list: AMČR answers `idDoesNotExist` for the invented ids.
+* **`amcr-inputs.txt` → `amcr-inputs.example.txt`** (the three invented records' GetRecord URLs). Real ids
+  and quoted field text in `test_api.py`, `test_api_contract.py`,
+  `test_xsd_validation.py` and `test_ct2_translator.py` replaced with invented ones.
+* **Tests:** the approximate-placement failure (both block shapes), `--fast-align` notes nothing, the OAI-PMH error and
+  a normal OAI-PMH record. The new tests fail on v2.0.1-beta.
+* **Docs:** README limits, `usage.md`, `how-it-works.md`, `reference/outputs.md`, `development.md`,
+  `data_samples/README.md`; the CONTRIBUTING row for the next release.
+* **Not pushed.**

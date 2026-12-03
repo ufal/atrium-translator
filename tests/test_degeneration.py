@@ -37,7 +37,9 @@ import pytest
 from lxml import etree
 
 import processors.translator as translator_module
+from atrium_limits import ContentLimitError
 from processors.ct2_translator import CT2Translator
+from processors.limit_notes import collecting
 from processors.llm_translator import LLMTranslator
 from processors.quality import degeneration_reason, mixed_script_word
 from processors.translator import DegenerateTranslationError, LindatTranslator, TranslationError
@@ -474,7 +476,8 @@ def test_alto_rerun_can_be_disabled(tmp_path, monkeypatch):
 
 
 def test_alto_recovered_block_with_unusable_anchors_reports_the_alignment(tmp_path):
-    """`approx_alignment` outranks `rerun`: the reviewer needs to know the split is by word count."""
+    """`approx_alignment` outranks `rerun`: the reviewer needs to know the split is by word count.
+    A direct call with no limit collector open; in a run, the note fails the job (below)."""
     _, strings, rows = _run_alto(tmp_path, _FlakyBackend(fail_times=1))
     assert all(s.get("CONTENT") for s in strings)
     assert {r[5] for r in rows} == {STATUS_APPROX}
@@ -490,7 +493,8 @@ def test_alto_flagged_anchor_is_recovered_by_the_rerun(tmp_path):
 
 
 def test_alto_unusable_anchors_fall_back_to_word_count_placement(tmp_path):
-    """Blocks fine, every line anchor looping — the old aligner would starve or flood lines."""
+    """Blocks fine, every line anchor looping — the old aligner would starve or flood lines. A direct
+    call with no limit collector open; in a run, the note fails the job (below)."""
     # Block requests (single or batched) succeed; every anchor request — batched per
     # page or one line at a time — loops.
     backend = _FlakyBackend(fail_times=99, only=lambda text: not _is_block_request(text))
@@ -499,6 +503,23 @@ def test_alto_unusable_anchors_fall_back_to_word_count_placement(tmp_path):
     assert all(s.get("CONTENT") for s in strings), "every String keeps a word"
     assert [len(r[4].split()) for r in rows] == [2, 2, 2, 2, 2]
     assert {r[5] for r in rows} == {STATUS_APPROX}
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        _FlakyBackend(fail_times=1),
+        _FlakyBackend(fail_times=99, only=lambda text: not _is_block_request(text)),
+    ],
+    ids=["recovered-block", "anchors-never-usable"],
+)
+def test_alto_lines_placed_approximately_fail_the_job_without_fast_align(tmp_path, backend):
+    """D13 (atrium-project#84): exact placement was asked for (no --fast-align), and a line whose own
+    translation could not anchor its words even after the re-run had them spread by word count,
+    marked `approx_alignment` in the log, in a job that succeeded. In a run (a limit collector open,
+    as `main` and the service open one) the job now fails, as for a line kept in the source language."""
+    with collecting(), pytest.raises(ContentLimitError, match="placed approximately"):
+        _run_alto(tmp_path, backend)
 
 
 def test_alto_append_rerun_writes_alternatives_not_content(tmp_path):
@@ -599,9 +620,13 @@ def test_alto_append_column_cell_without_a_usable_translation_gets_no_alternativ
 
 
 def test_alto_fast_align_flags_a_column_with_merged_cells(tmp_path):
-    """No line translations with --fast-align: the split stays, but no line claims to be `ok`."""
+    """No line translations with --fast-align: the split stays, but no line claims to be `ok`.
+    Approximate placement is the method --fast-align chooses, so a run does not fail on it (the
+    limit collector is open, as in `main` and the service)."""
     backend = _MergingBackend()
-    _, rows = _run_column(tmp_path, backend, line_anchors=False)
+    with collecting() as notes:
+        _, rows = _run_column(tmp_path, backend, line_anchors=False)
+    assert notes.as_list() == []
 
     assert {r[5] for r in rows} == {STATUS_APPROX}
     assert rows[-1][4] == "", "the missing word still leaves a line empty"

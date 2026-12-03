@@ -181,11 +181,11 @@ def test_eurollm_prompt_without_a_vocabulary_has_no_terminology_block(monkeypatc
 @pytest.mark.parametrize(
     "reply",
     [
-        # 2026-09-27 EuroLLM-1.7B AMCR run, C-N1000019 poznamka (old prompt wording)
+        # an EuroLLM-1.7B reply seen on 2026-09-27, a `poznamka` field (old prompt wording)
         f"Use these exact terms: point = point\n\n{_POINT_EN}",
         # the terminology block of this prompt, written back in full
         f"Terminology — when one of these Czech terms occurs in the text, translate it as given:\nbod = point\n\n{_POINT_EN}",
-        # pairs without the header (C-N9000080 popis)
+        # pairs without the header (a `popis` field)
         f"construction = construction\n\n{_POINT_EN}",
         # the prompt's own labels
         f"Czech: {_POINT}\nEnglish: {_POINT_EN}",
@@ -205,17 +205,17 @@ def test_a_prompt_echoed_around_the_translation_is_removed(monkeypatch, reply):
 @pytest.mark.parametrize(
     "reply",
     [
-        # C-DT-100003326 popis: the reply was the glossary and nothing else
+        # a `popis` field: the reply was the glossary and nothing else
         "Terrain edge = terrain edge; Hillfort = hillfort",
-        # C-9107617A: header, then the whole field as one more "term = term" pair
-        "Use these exact terms: jáma = pit\n\njáma vyplněná mazanicí = pit filled with cement",
-        # C-9124095A: header, then the Czech source copied unchanged
-        "Use these exact terms: trade good\n\nWaldenburské zboží, zlomky z lahví na minerální vodu",
+        # header, then the whole field as one more "term = term" pair
+        "Use these exact terms: jáma = pit\n\njáma se zlomky keramiky = pit with pottery fragments",
+        # header, then the Czech source copied unchanged
+        "Use these exact terms: trade good\n\nNovověké zboží, zlomky skleněných lahví",
     ],
 )
 def test_a_reply_that_is_only_the_glossary_is_re_requested_without_it(monkeypatch, reply):
-    source = "Waldenburské zboží, zlomky z lahví na minerální vodu"
-    english = "Waldenburg ware, fragments of mineral water bottles"
+    source = "Novověké zboží, zlomky skleněných lahví"
+    english = "Early modern ware, fragments of glass bottles"
     tokenizer = _FakeTokenizer(outputs=[reply, english])
     backend = _eurollm(monkeypatch, tokenizer, {"zboží": "trade good", "jáma": "pit"})
 

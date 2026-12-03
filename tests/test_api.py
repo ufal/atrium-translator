@@ -210,7 +210,7 @@ def test_translate_real_pipeline_accretes_onto_a_seed_keyed_unlike_the_upload():
     name. Since record schema 2.0 the record is returned unchanged: the translator writes
     nothing into it.
     """
-    seed_id = "C-202000543A-DT-27"
+    seed_id = "C-000000102A"
     seed = json.dumps(
         {
             "schema_version": "2.0",
@@ -256,8 +256,8 @@ def _fake_models():
 
 #: An AMČR seed (atrium-project#71): the file id and the archive's own view of the original.
 _AMCR_SEED = {
-    "doc_id": "C-202000543A-DT-27",
-    "source": {"sha512": "c" * 128, "filename": "C-202000543A-DT-27.pdf", "media_type": "application/pdf"},
+    "doc_id": "C-000000102A",
+    "source": {"sha512": "c" * 128, "filename": "C-000000102A.pdf", "media_type": "application/pdf"},
 }
 
 
@@ -290,12 +290,12 @@ def test_an_amcr_seed_keeps_its_identity_and_the_multipart_form_carries_the_run(
     parts = _parts(response)
     assert list(parts) == [
         "scan_en.alto.xml",
-        "C-202000543A-DT-27.document.json",
+        "C-000000102A.document.json",
         "limits_applied.json",
         "paradata.json",
     ]
     assert b"Content-Type: application/ld+json" in response.content
-    record = json.loads(parts["C-202000543A-DT-27.document.json"])
+    record = json.loads(parts["C-000000102A.document.json"])
     assert record["doc_id"] == _AMCR_SEED["doc_id"] and record["source"] == _AMCR_SEED["source"]
     _assert_the_run_of(record, json.loads(parts["paradata.json"]))
 
@@ -359,7 +359,7 @@ def test_translate_metadata_mode_actually_translates():
     with patch("service.api.models", models_patch):
         response = client.post(
             "/translate",
-            files={"file": ("C-N1000019.xml", _AMCR_XML, "application/xml")},
+            files={"file": ("C-L000000103.xml", _AMCR_XML, "application/xml")},
             data={"is_alto": "false", "source_lang": "cs", "xpaths": _AMCR_XPATH},
         )
 
@@ -377,7 +377,7 @@ def test_translate_metadata_mode_refuses_without_a_field_list(xpaths):
     with patch("service.api.models", models_patch):
         response = client.post(
             "/translate",
-            files={"file": ("C-N1000019.xml", _AMCR_XML, "application/xml")},
+            files={"file": ("C-L000000103.xml", _AMCR_XML, "application/xml")},
             data=data,
         )
 
@@ -393,7 +393,7 @@ def test_translate_refuses_an_xpath_that_cannot_be_evaluated(bad_xpath):
     with patch("service.api.models", models_patch):
         response = client.post(
             "/translate",
-            files={"file": ("C-N1000019.xml", _AMCR_XML, "application/xml")},
+            files={"file": ("C-L000000103.xml", _AMCR_XML, "application/xml")},
             data={"is_alto": "false", "xpaths": f"//amcr:amcr/amcr:dokument/amcr:popis\n{bad_xpath}"},
         )
 
@@ -412,7 +412,7 @@ def test_the_field_list_and_the_distributions_are_in_the_paradata():
     with patch("service.api.models", {"translator": _metadata_translator(), "identifier": MagicMock()}):
         response = client.post(
             "/translate",
-            files={"file": ("C-N1000019.xml", _AMCR_XML, "application/xml")},
+            files={"file": ("C-L000000103.xml", _AMCR_XML, "application/xml")},
             data={"is_alto": "false", "source_lang": "cs", "xpaths": _AMCR_XPATH, "response_format": "json"},
         )
     assert response.status_code == 200, response.text[:400]
@@ -448,7 +448,7 @@ def test_translate_append_mode_keeps_the_source_field():
     with patch("service.api.models", models_patch):
         response = client.post(
             "/translate",
-            files={"file": ("C-N1000019.xml", _AMCR_XML, "application/xml")},
+            files={"file": ("C-L000000103.xml", _AMCR_XML, "application/xml")},
             data={"is_alto": "false", "source_lang": "cs", "output_mode": "append", "xpaths": _AMCR_XPATH},
         )
 
@@ -465,7 +465,7 @@ def test_is_alto_is_honoured_from_the_query_string_too():
     with patch("service.api.models", models_patch):
         response = client.post(
             "/translate?is_alto=false&source_lang=cs",
-            files={"file": ("C-N1000019.xml", _AMCR_XML, "application/xml")},
+            files={"file": ("C-L000000103.xml", _AMCR_XML, "application/xml")},
             data={"xpaths": _AMCR_XPATH},
         )
     assert response.status_code == 200, response.content[:400]

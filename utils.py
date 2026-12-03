@@ -1519,6 +1519,22 @@ def _note_lines_kept_as_source(count: int) -> None:
     )
 
 
+def _note_lines_approximated(count: int) -> None:
+    """ALTO lines whose words could only be placed approximately while exact placement was asked
+    for: the note raises ContentLimitError, and the job fails (D13, atrium-project#84). The limit
+    is TRANSLATION_RERUN_ROUNDS, as for the lines kept in the source language: the re-run was the
+    last chance their own translations had. With ``--fast-align`` approximate placement is the
+    chosen method, and the lines are only marked ``approx_alignment`` in the CSV log.
+    """
+    note(
+        TRANSLATION_RERUN_ROUNDS,
+        "skipped",
+        count,
+        "line(s) whose own translation could not anchor their words after the re-run; their words "
+        "could only be placed approximately (choose --fast-align for approximate placement)",
+    )
+
+
 def _finalize_alto_block(bdata, output_mode, tgt_lang, line_anchors, counter) -> int:
     """Write one block's translation into its Strings; set each line's CSV text/status.
 
@@ -1569,6 +1585,11 @@ def _finalize_alto_block(bdata, output_mode, tgt_lang, line_anchors, counter) ->
         i for i, (text, tokens) in enumerate(zip(source_texts, buckets)) if text and not tokens and i not in kept_source
     }
     counter.anchors_approximated += len(approximated)
+    if line_anchors and approximated:
+        # Exact placement was asked for (no --fast-align), and these lines' own translations could
+        # not anchor their words even after the re-run: their words would only be spread by word
+        # count. The job fails (D13, atrium-project#84) instead of writing approximated lines.
+        _note_lines_approximated(len(approximated))
 
     written = 0
     for index, (ld, tokens) in enumerate(zip(lines_data, buckets)):
