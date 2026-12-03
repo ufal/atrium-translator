@@ -197,7 +197,7 @@ _ALTO_XML = (
     b'<TextLine ID="L1"><String ID="S1" CONTENT="Dobr\xc3\xbd"/><String ID="S2" CONTENT="den"/></TextLine>'
     b"</TextBlock></PrintSpace></Page></Layout></alto>"
 )
-_SEED_ID = "C-202000543A-DT-27"
+_SEED_ID = "C-000000102A"
 #: A #67 R1 seed: the AMČR file id and the source, nothing else.
 _SEED = {"doc_id": _SEED_ID, "source": {"sha512": "a" * 128, "filename": "scan.pdf", "media_type": "application/pdf"}}
 

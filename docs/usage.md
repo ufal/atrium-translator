@@ -105,14 +105,16 @@ The namespace prefix (`amcr:`) is resolved from the document. The AMČR and OAI-
 `amcr:` and `oai:` whatever prefixes the file uses, so the same XPaths work on a bare record and on one in an
 envelope.
 
-**Straight from AMČR.** An input can be a `.txt` file of URLs, such as the OAI-PMH `GetRecord` requests in
-[amcr-inputs.txt](../amcr-inputs.txt). Each is downloaded to `--download-dir` (default `<output>/downloaded_inputs`)
-under a file name reduced to letters, digits, `-` and `_`, and translated like a local file. A URL that cannot be
-downloaded fails the run (exit 3) and is listed as skipped in the paradata; the other records are still translated.
-`txt` must be among the formats:
+**Straight from AMČR.** An input can be a `.txt` file of URLs, one OAI-PMH `GetRecord` request per line, in the shape
+of [amcr-inputs.example.txt](../amcr-inputs.example.txt). Its ids are the invented sample records, which AMČR does not
+hold: copy the file and put your records' ids in it. Each URL is downloaded to `--download-dir` (default
+`<output>/downloaded_inputs`) under a file name reduced to letters, digits, `-` and `_`, and translated like a local
+file. A URL that cannot be downloaded, or that AMČR answers with an OAI-PMH error (such as `idDoesNotExist`, which
+comes with HTTP 200), fails the run (exit 3) and is listed as skipped in the paradata; the other records are still
+translated. `txt` must be among the formats:
 
 ```bash
-python main.py amcr-inputs.txt --xpaths amcr-fields.example.txt --formats xml,txt \
+python main.py my-records.txt --xpaths amcr-fields.example.txt --formats xml,txt \
     --source_lang cs --output-mode replace \
     --xsd https://api.aiscr.cz/schema/amcr/2.2/amcr.xsd --target_lang en -o out
 ```
@@ -159,7 +161,8 @@ over the `String` elements of each `TextLine`, so the layout of the page is kept
 [ALTO dual-pass reconstruction](how-it-works.md#alto-dual-pass-reconstruction).
 
 `--fast-align` places each line's words by its source word count instead of translating each line as an anchor:
-far fewer requests, slightly coarser line splits.
+far fewer requests, slightly coarser line splits. Without it, a line whose own translation cannot anchor its words
+even after the re-run fails the file (exit 3; the service answers 422).
 
 ## Choose the output mode: replace or append
 
@@ -238,7 +241,7 @@ A vocabulary keeps domain terms at their agreed translation. Pass a CSV with `--
 config.txt; the shipped config.txt names the bundled list, so a checkout applies it unless you clear the key:
 
 ```bash
-python main.py amcr-inputs.txt --xpaths amcr-fields.example.txt \
+python main.py data_samples/my_documents/C-TX-000000101.xml --xpaths amcr-fields.example.txt \
     --vocabulary data_samples/vocabulary.csv --target_lang en -o out
 ```
 

@@ -250,7 +250,7 @@ def _main_run(tmp_path, monkeypatch, *extra, valid):
 
     monkeypatch.chdir(tmp_path)
     (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "C-N1000019.xml").write_text(_AMCR, encoding="utf-8")
+    (tmp_path / "docs" / "C-L000000103.xml").write_text(_AMCR, encoding="utf-8")
     (tmp_path / "fields.txt").write_text("//amcr:amcr/amcr:nazev\n", encoding="utf-8")
     schema = _amcr_schema(tmp_path, valid=valid)
     monkeypatch.setattr(main_module, "get_backend", lambda *a, **k: _Translator())
@@ -273,8 +273,8 @@ def test_an_invalid_record_is_a_warning_by_default(tmp_path, monkeypatch, capsys
     monkeypatch.delenv("XSD_STRICT", raising=False)
     code, verdict = _main_run(tmp_path, monkeypatch, valid=False)
     assert code == 0
-    assert verdict == {"valid": 0, "invalid": ["C-N1000019"], "strict": False}
-    assert "XSD: 0/1 record(s) valid; invalid: C-N1000019." in capsys.readouterr().out
+    assert verdict == {"valid": 0, "invalid": ["C-L000000103"], "strict": False}
+    assert "XSD: 0/1 record(s) valid; invalid: C-L000000103." in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("how", ["flag", "env"])
@@ -289,7 +289,7 @@ def test_xsd_strict_makes_an_invalid_record_a_failed_document(tmp_path, monkeypa
     assert verdict["strict"] is True
     # D13, as the service's 422: the invalid translation is neither kept nor named as an output,
     # and the document is listed as skipped (atrium-project#84).
-    assert not (tmp_path / "out" / "C-N1000019_en.xml").exists()
+    assert not (tmp_path / "out" / "C-L000000103_en.xml").exists()
     record = _main_run.record
     assert not [o for o in record["outputs"] if o.get("name") == "metadata-en"]
     assert any("--xsd-strict" in entry["reason"] for entry in record["skipped_files_detail"])

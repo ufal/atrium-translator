@@ -131,7 +131,8 @@ them: the linguistic layer, the entities, the TEITOK file and the English metada
   copy of them. Where a record must validate, use `replace`, the default. ALTO output is valid ALTO 3.1 in either mode
   ([the decision](docs/decisions/output-mode.md)).
 - **Word positions in translated ALTO are approximate.** Line boundaries are exact; how a line's words are spread over
-  its word boxes is constructed ([how the words are placed](docs/how-it-works.md#alto-dual-pass-reconstruction)).
+  its word boxes is constructed ([how the words are placed](docs/how-it-works.md#alto-dual-pass-reconstruction)). A
+  line that cannot be placed exactly fails the file, unless `--fast-align` asks for placement by word count.
 - **`ct2` on a GPU needs CUDA 12's cuBLAS** (12.8 or newer on a Blackwell card). EuroLLM on `ct2` drops short segments,
   and the published images do not include the `ct2` dependencies
   ([what was measured](docs/evaluation/backends.md#the-result-2026-10-19)).
