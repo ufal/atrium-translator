@@ -34,7 +34,7 @@ atrium-translator/
 ├── config.txt                 # per-run configuration (paths, languages, formats, backend)
 ├── para_config.txt            # the tool version (single source of truth) and the component → licence table
 ├── amcr-fields.example.txt    # a template XPath list, not AMČR's (AMČR sends its list with each job)
-├── amcr-inputs.txt            # AMČR OAI-PMH GetRecord URLs, a sample URL-list input
+├── amcr-inputs.example.txt    # the shape of a URL-list input: GetRecord URLs of the invented records
 ├── .env.example               # the environment contract; copy to .env
 ├── Dockerfile                 # two stages: `base` (batch CLI) and `api` (HTTP service)
 ├── docker-compose.yml         # local deployment: `translator` and `api` (profile)

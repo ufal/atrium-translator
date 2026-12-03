@@ -342,13 +342,42 @@ def record_doc_id(file_path: Path, baseline: Path | None) -> str:
     return inherited or derived
 
 
+#: The namespace of an OAI-PMH response (AMČR's `GetRecord` answers in it).
+OAI_PMH_NS = "http://www.openarchives.org/OAI/2.0/"
+
+
+def _oai_pmh_error(content: bytes) -> str | None:
+    """The `<error>` of an OAI-PMH response, as "code: message", or None.
+
+    An OAI-PMH repository answers an unknown record id (`idDoesNotExist`) with HTTP 200 and an
+    `<error>` element, so `raise_for_status()` lets it through; it used to be saved and
+    "translated" as if it were the record (D13, atrium-project#84)."""
+    from lxml import etree  # noqa: PLC0415  (the translator's XML stack)
+
+    try:
+        root = etree.fromstring(content, parser=etree.XMLParser(resolve_entities=False, no_network=True))
+    except etree.XMLSyntaxError:
+        return None
+    if root.tag != f"{{{OAI_PMH_NS}}}OAI-PMH":
+        return None
+    error = root.find(f"{{{OAI_PMH_NS}}}error")
+    if error is None:
+        return None
+    return f"{error.get('code') or 'error'}: {(error.text or '').strip()}"
+
+
 def fetch_xml_from_url(url: str, download_dir: Path) -> Path | None:
     """
-    Download a single XML URL to *download_dir* and return the local path.
+    Download a single XML URL to *download_dir* and return the local path. A download that
+    fails, or an OAI-PMH answer that is an `<error>` (e.g. `idDoesNotExist`), returns None: the
+    caller counts it as a failed file.
     """
     try:
         response = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=60)
         response.raise_for_status()
+        oai_error = _oai_pmh_error(response.content)
+        if oai_error:
+            raise ValueError(f"the repository answered with an OAI-PMH error ({oai_error})")
 
         raw_id = url.split("=")[-1].replace("https://api.aiscr.cz/id/", "")
         safe_name = "".join(c for c in raw_id if c.isalpha() or c.isdigit() or c in ("-", "_")).rstrip()

@@ -41,7 +41,7 @@ Each folder holds, per input document:
 | `<doc>_log.csv`                      | QA log: `file, page_num, line_num, text_<src>, text_en, status` — one row per ALTO line / metadata field, in document order |
 
 `status` in the log is `ok`, `rerun` (the backend's reply was degenerate and the end-of-document re-run
-recovered it), `approx_alignment` (ALTO: the line's anchor was unusable, so its words were placed by word count)
+recovered it), `approx_alignment` (ALTO with `--fast-align`: the line's words were placed by word count)
 or `untranslated` (still degenerate after the re-run — the source text was kept, the target cell is empty); with
 `--source_lang auto` also `unsupported_lang` (identified with confidence as a language the backend cannot translate,
 and translated from the fallback language; translator#52).
