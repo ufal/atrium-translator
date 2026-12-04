@@ -1282,3 +1282,15 @@ Documentation only; no code, test or configuration change.
   * The vendored `atrium_limits.py`; the CONTRIBUTING `v2.0.2-beta` row.
 * **Tests:** `test_identifier.py`, `test_degraded_startup.py`, `test_cli_exit_codes.py`: 1213 passed, 4 skipped.
 * **Not pushed.**
+
+## 2026-12-04 — v2.0.2-beta prepared
+
+* **Asked (the user, 12-04):** release notes for the tools ready to tag, and the version bump.
+* **Merged before it:** #72 and #74 (the `v2-beta-d13` round and the audit round).
+* **Changed:** `CITATION.cff` (`2.0.2-beta`, 2026-12-04), `para_config.txt`, `service/openapi.json`
+  re-exported (the version only). The CONTRIBUTING `v2.0.2-beta` row: the audit round's text had gone into the
+  Status column; it now follows the d13 text in Highlights, and Status is empty, as for a released row.
+* **Docs:** README, `data_samples/README.md` and `docs/reference/outputs.md` say the sample outputs were made with
+  v2.0.1-beta (they said "this version"). A 2.0.2-beta run of them is not repeated here (LINDAT).
+* **Checks:** `check_version.py --tag v2.0.2-beta --require-tag` passes; the fast suite passes.
+* **Not pushed.**

@@ -3,7 +3,7 @@
   "info": {
     "title": "ATRIUM Translator API",
     "description": "Automated pipeline for the translation and enrichment of archaeological archival collections.",
-    "version": "2.0.1-beta",
+    "version": "2.0.2-beta",
     "x-atrium-service": "atrium-translator"
   },
   "paths": {
