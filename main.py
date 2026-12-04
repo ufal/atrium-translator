@@ -1106,6 +1106,16 @@ def main() -> int:
                 )
             )
         identifier = LanguageIdentifier() if args.source_lang == "auto" else None
+        load_error = getattr(identifier, "load_error", None)
+        if isinstance(load_error, str) and load_error:
+            # Detection was asked for and cannot run: every segment would be translated from the
+            # fallback language as if detected. A failed step fails the run (D13, atrium-project#84).
+            print(
+                "[ERROR] --source_lang auto needs the language-identification model, which could not be "
+                f"loaded ({load_error}). Name the source language with --source_lang, or give "
+                "the run the model (LANG_ID_MODEL_PATH)."
+            )
+            return _refused(_logger)
         # One policy for the whole run: which detections are trusted, and what an
         # untrusted one falls back to. The accepted languages are those the backend
         # can actually translate into the target (processors/language.py).

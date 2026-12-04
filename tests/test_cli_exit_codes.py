@@ -172,6 +172,29 @@ def test_empty_input_directory_reports_no_input(isolated, monkeypatch):
     )
 
 
+def test_detection_without_the_model_is_refused_before_translating(isolated, monkeypatch):
+    """`--source_lang auto` needs the language-identification model. Without it every segment was
+    translated from the fallback language as if detected; the run now stops first (D13, atrium-project#84)
+    with a usage error and paradata that say `failed`."""
+    import json
+
+    class _Unloaded:
+        model = None
+        load_error = "OSError: offline"
+
+    doc = isolated / "sample.alto.xml"
+    doc.write_text(_ALTO)
+    monkeypatch.setattr(main_module, "LanguageIdentifier", _Unloaded)
+    _never_translate(monkeypatch)
+
+    code = _run(
+        monkeypatch, str(doc), "--alto", "--formats", "alto.xml", "--source_lang", "auto", "-o", str(isolated / "out")
+    )
+    assert code == EXIT_USAGE
+    (paradata,) = (isolated / "out" / "paradata").glob("*_translator.json")
+    assert json.loads(paradata.read_text(encoding="utf-8"))["action_status"] == "failed"
+
+
 def test_a_failed_document_is_reported(isolated, monkeypatch):
     """A batch where every document fails must not exit 0."""
     doc = isolated / "sample.alto.xml"

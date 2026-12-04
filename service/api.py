@@ -546,6 +546,26 @@ def _deep_health() -> str | None:
 attach_health(app, deep_check=_deep_health, state=_state)
 
 
+def _refuse_without_language_id(source_lang: str) -> None:
+    """``source_lang=auto`` without the language-identification model: 501, ``cause: dependency_missing``.
+
+    Detection was asked for and cannot run, so every segment would be translated from the fallback
+    language as if detected (D13, atrium-project#84). An explicit ``source_lang`` never consults the
+    model and is served as before; ``/health?deep=true`` still reports the degraded start.
+    """
+    if source_lang != "auto":
+        return
+    load_error = getattr(models.get("identifier"), "load_error", None)
+    if isinstance(load_error, str) and load_error:
+        raise AtriumHTTPError(
+            501,
+            "Source-language detection is not available in this deployment: the language-identification "
+            f"model could not be loaded ({load_error}). Send source_lang, or give the deployment the "
+            "model (LANG_ID_MODEL_PATH).",
+            cause="dependency_missing",
+        )
+
+
 def _refuse_if_draining() -> None:
     """Reject NEW work once a shutdown signal has arrived (issue #55).
 
@@ -610,7 +630,7 @@ async def verify_content_type(request: Request):
     "/translate",
     dependencies=[Depends(verify_content_type)],
     response_model=None,
-    responses={200: {"model": TranslateResponse, **_TRANSLATE_200}, **error_responses(413, 415, 503)},
+    responses={200: {"model": TranslateResponse, **_TRANSLATE_200}, **error_responses(413, 415, 501, 503)},
 )
 async def translate_document(
     request: Request,
@@ -720,6 +740,7 @@ async def translate_document(
         source_lang = normalise_lang_code(source_lang) or source_lang
     target_lang = normalise_lang_code(target_lang) or target_lang
     _refuse_untranslatable_pair(source_lang, target_lang)
+    _refuse_without_language_id(source_lang)
     if is_alto is None and qp.get("is_alto") is not None:
         is_alto = _as_bool(qp.get("is_alto"), default=True, field="is_alto")
     if fast_align is None:

@@ -90,3 +90,31 @@ def test_unavailable_identifier_warns_once_not_once_per_document(caplog):
 
     warnings = [r for r in caplog.records if "not loaded" in r.getMessage()]
     assert len(warnings) == 1, f"expected 1 warning for 50 detections, got {len(warnings)}"
+
+
+def test_a_request_for_detection_without_the_model_is_refused(restore_models):
+    """D13 (atrium-project#84): `source_lang=auto` without the model answers 501 (`dependency_missing`)
+    before anything is translated; an explicit source language is served as before."""
+    from fastapi.testclient import TestClient
+
+    from service.api import app
+
+    models["translator"] = object()
+    models["identifier"] = _Identifier(load_error="OSError: offline")
+    client = TestClient(app)
+    response = client.post(
+        "/translate?source_lang=auto&target_lang=en",
+        files={"file": ("page.alto.xml", b"<alto/>", "application/xml")},
+        data={"is_alto": "true"},
+    )
+    assert response.status_code == 501, response.text
+    body = response.json()
+    assert body["reason"] is None and body["cause"] == "dependency_missing"
+    assert "OSError: offline" in body["detail"] and "source_lang" in body["detail"]
+
+
+def test_an_explicit_source_language_needs_no_model():
+    from service.api import _refuse_without_language_id
+
+    with patch.dict(models, {"identifier": _Identifier(load_error="OSError: offline")}):
+        _refuse_without_language_id("cs")  # no exception
