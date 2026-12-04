@@ -14,7 +14,7 @@ data_samples/
 │   ├── C-L000000103.xml              an invented site, in an OAI-PMH envelope
 │   └── sample.alto.xml               a synthetic two-line ALTO page (the test fixture of tests/fixtures/)
 ├── vocabulary.csv                    the glossary (keyword-extract's curated list, see below)
-├── in-place_translated_files/        --output-mode replace (the default), made with this version
+├── in-place_translated_files/        --output-mode replace (the default), made with v2.0.1-beta
 │   ├── xml/                          the three records: <doc>_en.xml, <doc>_log.csv, paradata/
 │   └── alto/                         the ALTO page (research use, not a pipeline step): sample_en.alto.xml, sample_log.csv, paradata/
 └── ct2_translated_files/             the same three records through the self-hosted ct2 backend, made on a GPU
