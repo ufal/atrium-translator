@@ -188,6 +188,16 @@
               }
             }
           },
+          "501": {
+            "description": "This deployment cannot read the input: a reader's optional dependency is not installed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Not ready, warming up or draining. Retry three times with backoff.",
             "content": {

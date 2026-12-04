@@ -76,12 +76,20 @@ def test_candidates_see_letters_only_and_ask_for_top_k(ident):
 
 
 def test_candidates_never_invent_a_language(ident):
-    """No letters, no model, or a failing model → no candidates (the old detect() said "en")."""
+    """No letters → no candidates (the old detect() said "en")."""
     assert ident.candidates("2014 — 41/11") == []
+
+
+def test_a_failed_detection_raises_instead_of_falling_back(ident):
+    """D13 (atrium-project#84): a failing model, or none, is not "no candidates": the resolver would
+    translate the segment from the fallback language as if it had been detected."""
     ident.model.predict.side_effect = RuntimeError("boom")
-    assert ident.candidates("nějaký text") == []
+    with pytest.raises(identifier.LanguageIdentificationError, match="RuntimeError: boom"):
+        ident.candidates("nějaký text")
     ident.model = None
-    assert ident.candidates("nějaký text") == []
+    ident.load_error = "OSError: offline"
+    with pytest.raises(identifier.LanguageIdentificationError, match="not loaded .OSError: offline"):
+        ident.candidates("nějaký text")
 
 
 def test_nllb_specific_codes_are_mapped():

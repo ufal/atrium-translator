@@ -1266,3 +1266,19 @@ Documentation only; no code, test or configuration change.
 * **Docs:** README limits, `usage.md`, `how-it-works.md`, `reference/outputs.md`, `development.md`,
   `data_samples/README.md`; the CONTRIBUTING row for the next release.
 * **Not pushed.**
+
+## 2026-12-04 — atrium-project#84: detection without its model fails; the ALTO-placement failure documented
+
+* **Asked (the user, 12-03):** close what the audit of the open issues found (atrium-project#67 as the umbrella).
+* **Changed:**
+  * `processors/identifier.py`: `candidates()` raises `LanguageIdentificationError` when the model is not loaded or
+    a prediction fails (it returned `[]`, and the segment was translated from the fallback language as if
+    detected); text without letters still gives `[]`.
+  * `main.py` and `service/api.py`: `source_lang=auto` with a model that did not load is refused before anything
+    is translated (exit 1; 501, `cause: dependency_missing`); an explicit source language needs no model.
+    `service/openapi.json` re-exported (501 on `/translate`).
+  * Docs: the 3 December ALTO-placement failure in `service/README.md` (the `fast_align` row, the 422 row, the
+    limits table), `docs/reference/cli.md` and the troubleshooting table; the language-model refusal there too.
+  * The vendored `atrium_limits.py`; the CONTRIBUTING `v2.0.2-beta` row.
+* **Tests:** `test_identifier.py`, `test_degraded_startup.py`, `test_cli_exit_codes.py`: 1213 passed, 4 skipped.
+* **Not pushed.**
