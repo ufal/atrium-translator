@@ -17,6 +17,9 @@ data_samples/
     └── xml/                          the three records: <doc>_en.xml, <doc>_log.csv, paradata/
 ```
 
+On the [`research` branch](https://github.com/ufal/atrium-translator/tree/research/data_samples) since 2.1.0-beta: `my_documents/sample.alto.xml` with its ALTO
+translation (`in-place_translated_files/alto/`) and the `ct2` run of the three records (`ct2_translated_files/`).
+
 | Folder                           | Backend                                  | `--source_lang` | `--xsd`  | Result                                 |
 |----------------------------------|------------------------------------------|-----------------|----------|----------------------------------------|
 | `in-place_translated_files/xml`  | `lindat` (LINDAT CUBBITT)                | `cs`            | AMČR 2.2 | `XSD: 3/3 record(s) valid.`            |
