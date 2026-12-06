@@ -15,21 +15,22 @@ pytest -m "not slow" --tb=short                     # the suite; no model, GPU o
 ruff check . && ruff format --check .
 python atrium_openapi.py export --app service.api:app --out service/openapi.json   # after an API change
 python3 ../atrium-project/tools/docs_check.py --repo atrium-translator   # links, anchors, headings (a hub checkout beside this one)
-python3 ../atrium-project/tools/runbook_check.py --repo .                # service/README.md follows the runbook outline
+python3 ../atrium-project/tools/runbook_check.py --repo atrium-translator # service/README.md follows the runbook outline
 ```
 
 `tests/integration/` is the live-backend lane: `tests/integration/stub_lindat.py` stands in for LINDAT offline, and
 `ATRIUM_LIVE_BACKEND=1 pytest -m integration` runs it against the real hosts, by hand before a release. Tests that load
 a model, call an external API or need a GPU are marked `slow`. Passing tests show that the code does what it
-describes; they do not measure translation quality ([evaluation](evaluation/backends.md)). More in CONTRIBUTING's
+describes; they do not measure translation quality (the backend evaluation is on the
+[`research` branch](https://github.com/ufal/atrium-translator/blob/research/docs/evaluation/backends.md)). More in CONTRIBUTING's
 [Code conventions and testing](../CONTRIBUTING.md#code-conventions--testing).
 
 ## Project structure
 
 ```text
 atrium-translator/
-├── main.py                    # batch CLI entry point: ALTO or metadata routing
-├── utils.py                   # ALTO and XML parsing, dual-pass alignment, CSV logs, XSD validation
+├── main.py                    # batch CLI entry point: inputs, the per-record loop, the run record
+├── utils.py                   # record field translation, output modes, CSV logs, XSD validation
 ├── load_vocab.py              # vocabulary builder (keyword-extract release, or AMČR OAI-PMH + TEATER GraphQL → CSV)
 ├── config.txt                 # per-run configuration (paths, languages, formats, backend)
 ├── para_config.txt            # the tool version (single source of truth) and the component → licence table
@@ -49,13 +50,12 @@ atrium-translator/
 ├── para_licenses.py           # the licences of the components a run used, normalised
 ├── check_version.py           # release gate: tag == CITATION.cff == para_config.txt
 │
-├── tool_limits.py             # this tool's limits (TRANSLATION_CHUNK_CHARS, LINDAT_*, LLM_*, CT2_*)
+├── tool_limits.py             # this tool's limits (TRANSLATION_CHUNK_CHARS, LINDAT_*, LLM_*)
 │
 ├── processors/                # (namespace package, no __init__.py)
 │   ├── backend.py             # TranslationBackend protocol + get_backend() registry
 │   ├── translator.py          # LINDAT CUBBITT client + Tag-and-Protect vocabulary
 │   ├── llm_translator.py      # OpenAI-compatible LLM backend (prompt glossary, guards)
-│   ├── ct2_translator.py      # CTranslate2 self-hosted backend (`--backend ct2`)
 │   ├── lemmatizer.py          # UDPipe-based lemmatiser for vocabulary term matching
 │   ├── identifier.py          # FastText language identification (ISO 639-3 → 639-1)
 │   ├── language.py            # source-language policy: detected → label → document → default; pair checks
@@ -71,14 +71,13 @@ atrium-translator/
 │   ├── healthcheck.py         # (canonical) stdlib-only Docker HEALTHCHECK probe
 │   └── requirements.txt       # service-only dependencies (fastapi, uvicorn)
 ├── tests/                     # pytest suite; tests/integration/ is the live-backend lane
-├── eval/                      # bakeoff.py (backend comparison, #4) · langid_report.py (language-ID tuning)
-│                              # · lindat_probe.py (is one LINDAT replica broken?) · results/
+├── eval/                      # lindat_probe.py (is one LINDAT replica broken?)
 ├── docs/                      # this documentation
 ├── agent_dev_logs/            # the maintainers' working records (see "Working records" below)
 └── data_samples/
     ├── vocabulary.csv         # Czech → English domain vocabulary (AMČR/TEATER terms)
-    ├── my_documents/          # sample inputs: three invented AMČR-shaped records and a synthetic ALTO page
-    └── in-place_translated_files/   # replace-mode outputs: alto/ and xml/, each with the translated documents, logs and paradata
+    ├── my_documents/          # sample inputs: three invented AMČR-shaped records
+    └── in-place_translated_files/   # replace-mode outputs: xml/, with the translated records, logs and paradata
 ```
 
 ## Code map
@@ -86,11 +85,10 @@ atrium-translator/
 | Module                                    | What it does                                                                                     |
 |-------------------------------------------|--------------------------------------------------------------------------------------------------|
 | `main.py`                                 | the CLI: argument parsing, input discovery and URL download, the per-file loop, record, paradata |
-| `utils.py`                                | ALTO dual-pass processing, metadata processing, XSD validation, output modes                     |
+| `utils.py`                                | record field translation, the end-of-document re-run, XSD validation, output modes               |
 | `processors/backend.py`                   | the `TranslationBackend` protocol and the backend registry                                       |
 | `processors/translator.py`                | `LindatTranslator`: CUBBITT over HTTP, with Tag-and-Protect                                      |
 | `processors/llm_translator.py`            | `LLMTranslator`: any OpenAI-compatible chat API, glossary in the prompt                          |
-| `processors/ct2_translator.py`            | `CT2Translator`: self-hosted CTranslate2 models                                                  |
 | `processors/identifier.py`                | FastText language identification                                                                 |
 | `processors/language.py`                  | the ISO 639-3 → 639-1 map, the source-language rules, the language-pair check                    |
 | `processors/quality.py`                   | the degenerate-output check applied to every reply                                               |
@@ -115,10 +113,9 @@ class TranslationBackend(Protocol):
 ```
 
 `get_backend(name)` returns the implementation; the default is `"lindat"` (`LindatTranslator`), and
-`"openai_compatible"` and `"ct2"` are the other registered names. A new backend is an adapter class and a registry
-entry, with no change to `main.py`, `utils.py` or `service/api.py`. Registering `ct2` costs nothing at import time:
-its module defers `ctranslate2` and `sentencepiece` to first use. The protocol is `@runtime_checkable` and declares
-data members, so `isinstance(obj, TranslationBackend)` also checks that `name` and `supports_glossary` exist.
+`"openai_compatible"` is the other registered name. A new backend is an adapter class and a registry entry, with no
+change to `main.py`, `utils.py` or `service/api.py`. The protocol is `@runtime_checkable` and declares data members, so
+`isinstance(obj, TranslationBackend)` also checks that `name` and `supports_glossary` exist.
 
 Beyond the protocol, `main.process_single_file` relies on a small surface every backend exposes: `vocabulary` (a
 dict), `reset_protected_count()` and the `protected_count` property, and, optionally, `license_components(vocab_loaded)`
@@ -126,8 +123,7 @@ so the paradata lists the components the backend used ([licences](reference/lice
 `supported_languages()` say which pairs the backend translates: LINDAT's are the source side of its model pairs. They
 are what the language-pair check holds an explicit pair to (a pair outside is refused, never rerouted) and what
 `--source_lang auto` checks a detection against. `supports_glossary` decides whether the pipeline runs Tag-and-Protect
-or hands the matching terms to the backend. A backend with a model to load offers `warm()`, which loads it and runs
-one short generation at start-up.
+or hands the matching terms to the backend.
 
 ### The failure contract every backend shares
 
@@ -137,8 +133,8 @@ An HTTP 200 is not a translation ([the guard](how-it-works.md#the-degenerate-out
   length, truncation, repetition loops and a word mixing Latin and Cyrillic letters, each compared with the source.
   It has no dependencies, so any backend can use it.
 - A backend that gives up on a reply raises `DegenerateTranslationError` (a `TranslationError` subclass, in
-  `processors/translator.py`). `LindatTranslator` re-requests first (`LINDAT_GUARD_RETRIES`, default 2); the LLM and
-  `ct2` guards raise it for their ratio checks and for loops the ratio cannot see.
+  `processors/translator.py`). `LindatTranslator` re-requests first (`LINDAT_GUARD_RETRIES`, default 2); the LLM guard
+  raises it for its ratio checks and for loops the ratio cannot see.
 - `utils.py` treats that error, and any reply that fails the detector (which also covers a backend with no guard of
   its own), as a **per-segment** failure: flagged, re-run after the whole document (`TRANSLATION_RERUN_ROUNDS`,
   `TRANSLATION_RERUN_DELAY_S`). A segment that never recovers raises `ContentLimitError` through the
@@ -148,11 +144,8 @@ An HTTP 200 is not a translation ([the guard](how-it-works.md#the-degenerate-out
 A new backend therefore needs no guard to be safe, but should raise `DegenerateTranslationError` rather than return
 text it knows is bad.
 
-A backend whose decoding is deterministic should also offer `retrying(round)`, a context manager that `utils.py`
-enters around the requests of the end-of-document re-run (round 1, 2, …): asked the same thing again, it would return
-the same reply. `CT2Translator` widens its beam inside the block (thread-local, since one backend object serves every
-request). A backend without the method is called as before: asking LINDAT again reaches another replica, and the
-OpenAI-compatible backend (temperature 0, a remote model) has shown no such need.
+The re-run sends the same request again: LINDAT then reaches another replica, and the OpenAI-compatible backend
+(temperature 0, a remote model) has shown no need for more.
 
 ## Working records
 

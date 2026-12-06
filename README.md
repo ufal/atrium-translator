@@ -2,9 +2,8 @@
 
 The translator translates the text inside an XML document and writes it back into the same document: every tag,
 namespace and attribute stays. In the AMČR pilot it turns the free-text fields of an AMČR metadata record into
-English, the fields named by a list AMČR sends with each job. It also translates ALTO pages (the OCR text of scanned
-documents), keeping every word box's coordinates, for research and batch use; that is not part of the pipeline. Use
-it when the result must stay the same document in another language. It reads XML only, not plain text or PDF.
+English, the fields named by a list AMČR sends with each job. Use it when the result must stay the same document in
+another language. It reads XML metadata records only: not plain text, PDF or ALTO pages.
 
 [Releases](https://github.com/ufal/atrium-translator/releases) · [MIT licence](LICENSE) ·
 [ATRIUM documentation](https://ufal.github.io/atrium-project/workflows/translator/) ·
@@ -15,17 +14,15 @@ it when the result must stay the same document in another language. It reads XML
 | Input                                                                                        | Output                                                                                                  |
 |----------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------|
 | any XML but ALTO, with a list of XPaths (`--xpaths`): AMČR records, OAI-PMH responses, TEI   | the same documents, the named fields translated, or followed by an `xml:lang`-marked translated sibling |
-| for research and batch use: ALTO XML pages (an `<alto>` root, or `--alto`)                   | the same pages, each word box's text translated, or given an `<ALTERNATIVE>` with the translation       |
 | a file, a folder, or a `.txt` list of URLs (such as OAI-PMH `GetRecord` requests)            | per document, `<name>_log.csv`: the source and the translation side by side, with a `status` each       |
 | optionally, an ATRIUM document record, and a vocabulary of Czech–English terms               | per document, the record handed back with nothing added; per run, the paradata                          |
 
-Metadata mode translates the fields that a list of XPaths names, in AMČR records (bare or inside OAI-PMH envelopes) or
-in any other XML. The pilot use is Czech to English: the free-text fields of AMČR metadata records, translated in
+The translator translates the fields that a list of XPaths names, in AMČR records (bare or inside OAI-PMH envelopes)
+or in any other XML. The pilot use is Czech to English: the free-text fields of AMČR metadata records, translated in
 `replace` mode and checked against the AMČR 2.2 schema. The field list comes with each job (`--xpaths`, or the
 service's `xpaths` field): AMČR passes its own list ([aiscr-webamcr#3570](https://github.com/ARUP-CAS/aiscr-webamcr/issues/3570)),
-and [`amcr-fields.example.txt`](amcr-fields.example.txt) is a template example of one, not that list. A metadata run
-without a list, or with one that holds no XPath, is refused before anything is translated. ALTO mode, which
-translates the full text of OCR pages, stays for research and batch use; it is not part of the pipeline. The target
+and [`amcr-fields.example.txt`](amcr-fields.example.txt) is a template example of one, not that list. A run without a
+list, or with one that holds no XPath, is refused before anything is translated; so is an ALTO file. The target
 language is English by default; any other language the backend offers can be chosen.
 
 Two output modes: `replace`, the default, overwrites the source text; `append` keeps it and adds the translation
@@ -73,8 +70,7 @@ file,page_num,line_num,text_cs,text_en,status
 C-TX-000000000,,//amcr:amcr/amcr:dokument/amcr:popis,"Záchranný výzkum při stavbě rodinného domu.","Rescue excavation during the construction of a family house.",ok
 ```
 
-`out/paradata/` holds the run's paradata. The ALTO page in the same folder is skipped, because this is a metadata
-run. [data_samples/in-place_translated_files/xml/](data_samples/in-place_translated_files/xml/) holds the output of
+`out/paradata/` holds the run's paradata. [data_samples/in-place_translated_files/xml/](data_samples/in-place_translated_files/xml/) holds the output of
 the same run, made with v2.0.1-beta, with its paradata in `paradata/`
 ([data_samples/README.md](data_samples/README.md)). Releases before 2.0.0-beta are described by the README at their
 tag.
@@ -88,26 +84,24 @@ since the terms of its passage would go unprotected. Without the schema, the run
 with exit code 1.
 
 **As a service**, the `ghcr.io/ufal/atrium-translator-api` image answers `POST /translate` with the translated
-document. A metadata record needs the field list in the `xpaths` field (`-F "xpaths=<amcr-fields.example.txt"`),
-else the answer is 422 with `cause` `missing_xpaths`. It reads the same inputs the same way: the root element
-decides ALTO or metadata unless `is_alto` is sent, and on request it returns the record sent (`document_json`), the
-log (`include_log`) and an XSD verdict (`XSD_PATH`). What stays different, and why:
+document. A record needs the field list in the `xpaths` field (`-F "xpaths=<amcr-fields.example.txt"`), else the
+answer is 422 with `cause` `missing_xpaths`. It reads the same inputs the same way, refuses an ALTO file (422,
+`alto_not_translated`), and on request returns the record sent (`document_json`), the log (`include_log`) and an XSD
+verdict (`XSD_PATH`). What stays different, and why:
 [docs/usage.md](docs/usage.md#the-command-line-and-the-service). Its start, endpoints and errors are in
 [service/README.md](service/README.md).
 
 ## How it works
 
 The default backend is the [LINDAT translation service](https://lindat.mff.cuni.cz/services/translation/) (CUBBITT).
-Two alternatives can be selected: a language model behind an OpenAI-compatible API (the recommended self-hosted one is
-Qwen3.8-27B), and a self-hosted CTranslate2 model (`ct2`). Each document is translated in pieces: an ALTO text block,
-or a metadata field. Unless the source language is
-given, FastText identifies it per piece, and a guess is used only when it is confident and names a language the
+The alternative is a language model behind an OpenAI-compatible API (the recommended self-hosted one is
+Qwen3.8-27B). Each record is translated field by field. Unless the source language is given, FastText identifies it
+per field, and a guess is used only when it is confident and names a language the
 backend can translate. Long texts are split at sentence boundaries. When a vocabulary is loaded, its terms keep
 their agreed English: the LINDAT backend masks them before translation and restores them afterwards; the language
 models get them as a glossary. Every reply is checked against its source. A reply that is empty, runaway, cut
 short or looping is requested again and re-run at the end of the document. If it never recovers, the document
-fails: no translation with a field left in the source language is returned. An ALTO block is translated whole for fluency and line by line as a ruler; the
-fluent translation is then divided among the original lines and word boxes. Details:
+fails: no translation with a field left in the source language is returned. Details:
 [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Where it fits in ATRIUM
@@ -123,21 +117,17 @@ them: the linguistic layer, the entities, the TEITOK file and the English metada
 
 - **A language pair the backend cannot translate is refused.** Nothing is translated first: the command line exits 1,
   and the service answers 422 with `cause` `unsupported_language_pair`. Into English, LINDAT translates from Czech, German, French,
-  Polish, Russian and Ukrainian ([how a pair is checked](docs/how-it-works.md#the-three-backends)).
+  Polish, Russian and Ukrainian ([how a pair is checked](docs/how-it-works.md#the-two-backends)).
 - **LINDAT is a public research service without a service-level agreement.** One of its replicas once answered every
   other request with a loop. The output guard recovers such replies at the cost of time, and a manual check probes the
   endpoint ([what was found](docs/evaluation/lindat-replies.md)).
 - **`append` output is not valid AMČR 2.2.** The schema allows neither `xml:lang` on the free-text fields nor a second
-  copy of them. Where a record must validate, use `replace`, the default. ALTO output is valid ALTO 3.1 in either mode
+  copy of them. Where a record must validate, use `replace`, the default
   ([the decision](docs/decisions/output-mode.md)).
-- **Word positions in translated ALTO are approximate.** Line boundaries are exact; how a line's words are spread over
-  its word boxes is constructed ([how the words are placed](docs/how-it-works.md#alto-dual-pass-reconstruction)). A
-  line that cannot be placed exactly fails the file, unless `--fast-align` asks for placement by word count.
-- **`ct2` on a GPU needs CUDA 12's cuBLAS** (12.8 or newer on a Blackwell card). EuroLLM on `ct2` drops short segments,
-  and the published images do not include the `ct2` dependencies
-  ([what was measured](docs/evaluation/backends.md#the-result-2026-10-19)).
-- **Translation quality is not measured against references.** The backend comparison is reference-less and small, and no human has scored the translations yet ([the bake-off](docs/evaluation/backends.md)). The tests
-  check behaviour, not translation quality.
+- **Translation quality is not measured against references.** The backend comparison was reference-less and small, and
+  no human has scored the translations yet
+  ([the bake-off, on the `research` branch](https://github.com/ufal/atrium-translator/tree/research/docs/evaluation)).
+  The tests check behaviour, not translation quality.
 - **The service has no authentication or rate limiting.** Deploy it behind a gateway or on a trusted network
   ([known limits](service/README.md#known-limits)).
 
@@ -148,15 +138,15 @@ More: the service's [Known limits](service/README.md#known-limits).
 | For                 | To                                                          | Read                                                                                                                                                   |
 |---------------------|-------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
 | using it            | try it on the sample records                                | [Quick start](#quick-start)                                                                                                                            |
-|                     | set it up, translate ALTO and metadata, choose a mode       | [docs/usage.md](docs/usage.md)                                                                                                                         |
+|                     | set it up, translate records, choose a mode                 | [docs/usage.md](docs/usage.md)                                                                                                                         |
 |                     | look up the command line, outputs, paradata, the vocabulary | [cli](docs/reference/cli.md), [outputs](docs/reference/outputs.md), [paradata](docs/reference/paradata.md), [vocabulary](docs/reference/vocabulary.md) |
 |                     | set every option: config.txt and the environment            | [docs/configuration.md](docs/configuration.md)                                                                                                         |
 | running the service | deploy and operate it, its errors and limits                | [service/README.md](service/README.md)                                                                                                                 |
 |                     | see the API contract                                        | [service/openapi.json](service/openapi.json)                                                                                                           |
 | judging the results | see the limits before relying on the output                 | [Limits and maturity](#limits-and-maturity)                                                                                                            |
-|                     | see what was measured: the backends, LINDAT's replies       | [backends](docs/evaluation/backends.md), [LINDAT's replies](docs/evaluation/lindat-replies.md)                                                         |
+|                     | see what was measured: LINDAT's replies                     | [LINDAT's replies](docs/evaluation/lindat-replies.md)                                                                                                  |
 |                     | see the components of a run and their licences              | [docs/reference/licences.md](docs/reference/licences.md)                                                                                               |
-| changing the code   | understand languages, the guard, the ALTO reconstruction    | [docs/how-it-works.md](docs/how-it-works.md)                                                                                                           |
+| changing the code   | understand languages, the guard, the backends               | [docs/how-it-works.md](docs/how-it-works.md)                                                                                                           |
 |                     | read why it is built this way                               | [backend choice](docs/decisions/backend-choice.md), [replace or append](docs/decisions/output-mode.md), [history](docs/decisions/history.md)           |
 |                     | contribute, test, release; the release history              | [docs/development.md](docs/development.md), [CONTRIBUTING.md](CONTRIBUTING.md)                                                                         |
 

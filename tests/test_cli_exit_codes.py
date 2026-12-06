@@ -2,7 +2,7 @@
 tests/test_cli_exit_codes.py — the batch CLI must tell its caller what happened.
 
 `main()` had no `sys.exit` anywhere and every failure path was a bare `return`,
-so `python main.py` exited **0** for a missing input path, a missing mode flag,
+so `python main.py` exited **0** for a missing input path, a missing field list,
 an unloadable XSD, an empty input directory, and for a batch in which every
 single document failed. A Kubernetes `Job` or a cron wrapper around the batch
 image therefore reported success for a run that translated nothing at all — the
@@ -13,8 +13,8 @@ document does not abandon the batch; that behaviour is correct and is kept. What
 changed is that the batch now reports them.
 
 These tests run `main()` in an isolated cwd: `config.txt` in the repo root
-supplies `fields`/`formats`, so a test that runs from the repo root silently gets
-a valid configuration and cannot see the usage paths at all.
+supplies `formats`, so a test that runs from the repo root silently gets a
+configuration it did not ask for.
 """
 
 import pytest
@@ -22,14 +22,8 @@ import pytest
 import main as main_module
 from main import EXIT_FAILED, EXIT_NO_INPUT, EXIT_OK, EXIT_USAGE
 
-_ALTO = """<?xml version="1.0" encoding="UTF-8"?>
-<alto xmlns="http://www.loc.gov/standards/alto/ns-v2#">
-  <Layout><Page ID="P1" PHYSICAL_IMG_NR="1" WIDTH="100" HEIGHT="100">
-    <PrintSpace><TextBlock ID="B1"><TextLine ID="L1">
-      <String ID="S1" CONTENT="Ahoj" HPOS="0" VPOS="0" WIDTH="10" HEIGHT="5"/>
-    </TextLine></TextBlock></PrintSpace>
-  </Page></Layout>
-</alto>
+_AMCR = """<?xml version="1.0" encoding="UTF-8"?>
+<amcr:amcr xmlns:amcr="https://api.aiscr.cz/schema/amcr/2.2/"><amcr:nazev>Davle</amcr:nazev></amcr:amcr>
 """
 
 
@@ -45,29 +39,24 @@ def _run(monkeypatch, *argv) -> int:
     return main_module.main()
 
 
+def _record(isolated):
+    """A record and its field list, as a run gets them."""
+    doc = isolated / "record.xml"
+    doc.write_text(_AMCR)
+    (isolated / "fields.txt").write_text("//amcr:amcr/amcr:nazev\n", encoding="utf-8")
+    return doc
+
+
 def test_missing_input_path_is_a_usage_error(isolated, monkeypatch):
-    assert _run(monkeypatch, str(isolated / "nope"), "--alto", "-o", str(isolated / "out")) == EXIT_USAGE
+    _record(isolated)
+    code = _run(monkeypatch, str(isolated / "nope"), "--xpaths", "fields.txt", "-o", str(isolated / "out"))
+    assert code == EXIT_USAGE
 
 
-_AMCR = """<?xml version="1.0" encoding="UTF-8"?>
-<amcr:amcr xmlns:amcr="https://api.aiscr.cz/schema/amcr/2.2/"><amcr:nazev>Davle</amcr:nazev></amcr:amcr>
-"""
-
-
-def test_an_explicit_metadata_run_without_targets_is_a_usage_error(isolated, monkeypatch):
-    doc = isolated / "record.xml"
-    doc.write_text(_AMCR)
-    # --formats names the mode (metadata), and there is no --xpaths and no config.txt `fields`.
-    assert _run(monkeypatch, str(doc), "--formats", "xml", "-o", str(isolated / "out")) == EXIT_USAGE
-
-
-def test_without_a_mode_flag_a_record_without_targets_is_a_failed_document(isolated, monkeypatch):
-    """No --alto, --xpaths or --formats: since v1.6.0-beta the file's root element decides, as
-    /translate decides an upload sent without is_alto (atrium-project#72). This used to be a usage
-    error. A metadata record still needs XPath targets: without them it fails, before any call."""
-    doc = isolated / "record.xml"
-    doc.write_text(_AMCR)
-    assert _run(monkeypatch, str(doc), "-o", str(isolated / "out")) == EXIT_FAILED
+def test_a_run_without_targets_is_a_usage_error(isolated, monkeypatch):
+    doc = _record(isolated)
+    # No --xpaths: the field list comes with each job (D34), and there is no default.
+    assert _run(monkeypatch, str(doc), "-o", str(isolated / "out")) == EXIT_USAGE
 
 
 def _never_translate(monkeypatch):
@@ -167,9 +156,9 @@ def test_a_metadata_run_gets_the_field_list(isolated, monkeypatch):
 def test_empty_input_directory_reports_no_input(isolated, monkeypatch):
     empty = isolated / "empty"
     empty.mkdir()
-    assert (
-        _run(monkeypatch, str(empty), "--alto", "--formats", "alto.xml", "-o", str(isolated / "out")) == EXIT_NO_INPUT
-    )
+    _record(isolated)
+    code = _run(monkeypatch, str(empty), "--xpaths", "fields.txt", "--formats", "xml", "-o", str(isolated / "out"))
+    assert code == EXIT_NO_INPUT
 
 
 def test_detection_without_the_model_is_refused_before_translating(isolated, monkeypatch):
@@ -182,14 +171,11 @@ def test_detection_without_the_model_is_refused_before_translating(isolated, mon
         model = None
         load_error = "OSError: offline"
 
-    doc = isolated / "sample.alto.xml"
-    doc.write_text(_ALTO)
+    doc = _record(isolated)
     monkeypatch.setattr(main_module, "LanguageIdentifier", _Unloaded)
     _never_translate(monkeypatch)
 
-    code = _run(
-        monkeypatch, str(doc), "--alto", "--formats", "alto.xml", "--source_lang", "auto", "-o", str(isolated / "out")
-    )
+    code = _run(monkeypatch, str(doc), "--xpaths", "fields.txt", "--source_lang", "auto", "-o", str(isolated / "out"))
     assert code == EXIT_USAGE
     (paradata,) = (isolated / "out" / "paradata").glob("*_translator.json")
     assert json.loads(paradata.read_text(encoding="utf-8"))["action_status"] == "failed"
@@ -197,20 +183,18 @@ def test_detection_without_the_model_is_refused_before_translating(isolated, mon
 
 def test_a_failed_document_is_reported(isolated, monkeypatch):
     """A batch where every document fails must not exit 0."""
-    doc = isolated / "sample.alto.xml"
-    doc.write_text(_ALTO)
+    doc = _record(isolated)
     monkeypatch.setattr(main_module, "process_single_file", lambda **kwargs: (False, 0))
 
-    code = _run(monkeypatch, str(doc), "--alto", "--formats", "alto.xml", "-o", str(isolated / "out"))
+    code = _run(monkeypatch, str(doc), "--xpaths", "fields.txt", "-o", str(isolated / "out"))
     assert code == EXIT_FAILED
 
 
 def test_a_successful_document_exits_ok(isolated, monkeypatch):
-    doc = isolated / "sample.alto.xml"
-    doc.write_text(_ALTO)
+    doc = _record(isolated)
     monkeypatch.setattr(main_module, "process_single_file", lambda **kwargs: (True, 0))
 
-    code = _run(monkeypatch, str(doc), "--alto", "--formats", "alto.xml", "-o", str(isolated / "out"))
+    code = _run(monkeypatch, str(doc), "--xpaths", "fields.txt", "-o", str(isolated / "out"))
     assert code == EXIT_OK
 
 
@@ -232,12 +216,11 @@ def _paradata(out):
 
 def test_a_failed_document_says_failed_in_the_paradata(isolated, monkeypatch):
     """The run exited 3 while its paradata said `completed`."""
-    doc = isolated / "sample.alto.xml"
-    doc.write_text(_ALTO)
+    doc = _record(isolated)
     monkeypatch.setattr(main_module, "process_single_file", lambda **kwargs: (False, 0))
 
     out = isolated / "out"
-    assert _run(monkeypatch, str(doc), "--alto", "--formats", "alto.xml", "-o", str(out)) == EXIT_FAILED
+    assert _run(monkeypatch, str(doc), "--xpaths", "fields.txt", "-o", str(out)) == EXIT_FAILED
     record = _paradata(out)
     assert record["action_status"] == "failed"
     assert record["error"] == "1 of 1 document(s) failed"
@@ -247,7 +230,8 @@ def test_no_input_says_failed_in_the_paradata(isolated, monkeypatch):
     empty = isolated / "empty"
     empty.mkdir()
     out = isolated / "out"
-    assert _run(monkeypatch, str(empty), "--alto", "--formats", "alto.xml", "-o", str(out)) == EXIT_NO_INPUT
+    _record(isolated)
+    assert _run(monkeypatch, str(empty), "--xpaths", "fields.txt", "--formats", "xml", "-o", str(out)) == EXIT_NO_INPUT
     assert _paradata(out)["action_status"] == "failed"
 
 
@@ -305,13 +289,12 @@ def test_a_url_list_whose_every_download_fails_is_a_failed_run_not_no_input(isol
 def test_a_vocabulary_that_cannot_be_read_stops_the_run(isolated, monkeypatch):
     """D13: the command line checked only that the file exists. One with a bad byte in row 3 was
     applied with rows 1 and 2, after a warning, and the run exited 0."""
-    doc = isolated / "sample.alto.xml"
-    doc.write_text(_ALTO)
+    doc = _record(isolated)
     vocab = isolated / "vocabulary.csv"
     vocab.write_bytes("source_lemma,target_translation\nkostel,church\n".encode() + b"hrob,gr\xe1ve\n")
     _never_translate(monkeypatch)
 
     out = isolated / "out"
-    code = _run(monkeypatch, str(doc), "--alto", "--vocabulary", str(vocab), "-o", str(out))
+    code = _run(monkeypatch, str(doc), "--xpaths", "fields.txt", "--vocabulary", str(vocab), "-o", str(out))
     assert code == EXIT_USAGE
     assert _paradata(out)["action_status"] == "failed"

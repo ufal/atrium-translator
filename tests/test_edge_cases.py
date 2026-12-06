@@ -1,11 +1,10 @@
 """
 tests/test_edge_cases.py
 ========================
-Unit tests for the chunking and alignment edge cases identified in Issue #17.
+Unit tests for the chunking edge cases identified in Issue #17.
 """
 
 from processors.chunking import chunk_text
-from utils import _align_tokens_to_lines
 
 
 class TestChunkingEdgeCases:
@@ -49,19 +48,3 @@ class TestChunkingEdgeCases:
         assert len(chunks) == 2
         assert chunks[0] == "A" * 1500 + ","
         assert chunks[1] == "B" * 2600
-
-
-class TestAlignmentEdgeCases:
-    def test_alignment_simple(self):
-        """Assigns exactly the original words to each line based on 1-to-1 similarity."""
-        block = "A B C D E"
-        lines = ["A B", "C D", "E"]
-        buckets = _align_tokens_to_lines(block, lines)
-        assert buckets == [["A", "B"], ["C", "D"], ["E"]]
-
-    def test_alignment_unbalanced(self):
-        """Empty line anchors receive empty buckets; remaining tokens are absorbed by valid lines."""
-        block = "A B C D E"
-        lines = ["A B", "", "C D E"]
-        buckets = _align_tokens_to_lines(block, lines)
-        assert buckets == [["A", "B"], [], ["C", "D", "E"]]

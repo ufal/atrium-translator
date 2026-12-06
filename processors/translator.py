@@ -22,7 +22,7 @@ Network failure handling (fix for review finding #1)
 ----------------------------------------------------
 Earlier revisions appended ``"[Network Error: …]"`` / ``"[Translation Failed:
 HTTP …]"`` strings *into* the translated text on failure.  Those strings were
-then written into the ALTO ``String`` ``CONTENT`` attributes and the QA CSV, and
+then written into the translated XML and the QA CSV, and
 because no exception propagated, ``main.py`` still counted the file as
 ``successfully_processed`` — silent corruption of archival output.
 
@@ -56,7 +56,7 @@ Rate limiting (fix for review finding #4)
 An optional minimum inter-request interval throttles the shared public LINDAT
 endpoint.  It is configured via the ``LINDAT_MIN_INTERVAL_S`` environment
 variable (default ``0`` = disabled).  Setting e.g. ``LINDAT_MIN_INTERVAL_S=0.1``
-keeps the dual-pass ALTO mode (1 + N calls per block) from flooding the API.
+keeps a long batch run from flooding the API.
 
 Placeholder design (v0.5.1+)
 ----------------------------
@@ -252,8 +252,8 @@ class LindatTranslator:
 
     # Tolerant matcher for restoration: allows stray spaces the NMT model may
     # inject between the letters/digits of the sentinel. Spaces and tabs only,
-    # never newlines: a batched ALTO request is newline-delimited, and a match
-    # that swallowed a "\n" would merge two items and break the line mapping.
+    # never newlines: a multi-line request keeps its line structure, and a match
+    # that swallowed a "\n" would merge two lines and break the line mapping.
     @classmethod
     def _tag_fuzzy_re(cls, index: int) -> re.Pattern:
         body = r"[ \t]*".join(list(f"{cls._TAG_PREFIX}{index}{cls._TAG_SUFFIX}"))
@@ -523,9 +523,9 @@ class LindatTranslator:
         cleaned = cls._TAG_FRAGMENT_RE.sub("", text)
         cleaned = cls._GUARD_DEBRIS_RE.sub("", cleaned)
         # Collapse whitespace left behind by removed fragments and tidy spacing
-        # before punctuation. `[ \t]`, not `\s`: a batched ALTO request is one item
-        # per line, and eating the "\n" before a line that starts with ")" or ","
-        # would merge two items and break the batch's line mapping.
+        # before punctuation. `[ \t]`, not `\s`: a multi-line request keeps its lines,
+        # and eating the "\n" before a line that starts with ")" or "," would merge
+        # two lines and break the line mapping.
         cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
         cleaned = re.sub(r"[ \t]+([)\].,;:!?])", r"\1", cleaned)
         cleaned = re.sub(r"\(\s+", "(", cleaned)
@@ -645,9 +645,10 @@ class LindatTranslator:
     def _reply_degeneration(chunk: str, translated: str) -> str | None:
         """Why *translated* is unusable as a translation of *chunk*, or ``None``.
 
-        A batched ALTO request carries one item per line and LINDAT keeps the
-        line structure, so when the line counts agree each line is judged against
-        its own source line — one looping line among forty is still caught. When
+        A multi-line request (a field with line breaks, or a segment split and
+        re-joined) keeps its line structure in LINDAT's reply, so when the line
+        counts agree each line is judged against its own source line — one looping
+        line among forty is still caught. When
         they disagree the reply is judged as a whole; the caller's line-count
         check deals with the mismatch itself.
         """

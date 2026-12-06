@@ -1,16 +1,14 @@
 """tests/test_degeneration.py — degenerate backend output: detect, re-request, flag, re-run, keep source.
 
-The 2026-09-26 refresh of `data_samples/` (commit 8522167, "TODO: fix alto alignment")
-is the specification for this file. Against the public LINDAT endpoint roughly a third
-of all replies came back HTTP 200 as one Czech word repeated up to ~150 times:
+The 2026-09-26 refresh of `data_samples/` (commit 8522167) is the specification for this
+file. Against the public LINDAT endpoint roughly a third of all replies came back HTTP 200
+as one Czech word repeated up to ~150 times:
 
     Záchranný archeologický výzkum  →  pravidla pravidla pravidla … (×150)
 
-for headings and whole sentences alike, on the ALTO and the metadata path alike, and
-nondeterministically — the same field was garbage in one run and correct in the next.
-Nothing looked at reply content, so the garbage reached the XML and the QA log, and,
-through the page-batched ALTO line anchors (never logged), the word-to-box alignment
-of every block on the page: 2489 blanked `String`s where the June sample had 224.
+for headings and whole sentences alike, and nondeterministically — the same field was
+garbage in one run and correct in the next. Nothing looked at reply content, so the
+garbage reached the XML and the QA log.
 
 What is asserted here, layer by layer:
 
@@ -18,15 +16,13 @@ What is asserted here, layer by layer:
   translations — including the odd-but-genuine ones from the June log.
 * **The LINDAT client** re-requests a degenerate reply and gives up with the per-segment
   `DegenerateTranslationError`, never with garbage.
-* **The batch mapper** trusts a batched reply only if every item is plausible.
-* **The documents** — a flagged segment is re-run at the end of the same document and
+* **The records** — a flagged field is re-run at the end of the same document and
   logged `rerun`; one that never recovers keeps its source and is logged `untranslated`;
   the CSV is in document order either way.
 """
 
 from __future__ import annotations
 
-import contextlib
 import csv
 import io
 import logging
@@ -37,22 +33,14 @@ import pytest
 from lxml import etree
 
 import processors.translator as translator_module
-from atrium_limits import ContentLimitError
-from processors.ct2_translator import CT2Translator
-from processors.limit_notes import collecting
 from processors.llm_translator import LLMTranslator
 from processors.quality import degeneration_reason, mixed_script_word
 from processors.translator import DegenerateTranslationError, LindatTranslator, TranslationError
 from utils import (
     OUTPUT_MODE_APPEND,
-    STATUS_APPROX,
     STATUS_OK,
     STATUS_RERUN,
     STATUS_UNTRANSLATED,
-    BatchFallbackCounter,
-    _retrying,
-    _translate_items,
-    process_alto_xml,
     process_metadata_xml,
 )
 
@@ -186,7 +174,7 @@ def test_the_rows_of_the_sample_logs_pass():
     assert flagged == [], flagged
 
 
-# The row as the EuroLLM run logged it (a ct2 sample log, removed with the AMČR records in atrium-project#16).
+# The row as the self-hosted EuroLLM run logged it (a sample log, removed with the AMČR records in atrium-project#16).
 def test_the_logged_ostrov_row_is_flagged():
     source = "Davle - kultovní areál 1 - klášter sv. Jana Křtitele na Ostrově"
     translated = "Davle - ritual site 1 - St. John's Convent on Ostr\u016f\u0432 (Island)"
@@ -255,18 +243,18 @@ def test_fuzzy_sentinel_match_does_not_span_lines():
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# LLM / CT2 guards
+# The LLM backend's guard
 # ──────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("guard", [LLMTranslator._guard_output, CT2Translator._guard])
+@pytest.mark.parametrize("guard", [LLMTranslator._guard_output])
 def test_backend_guards_reject_a_loop_the_ratio_cannot_see(guard):
     # 29 chars for a 37-char source: well inside the length ratio, still a loop.
     with pytest.raises(DegenerateTranslationError, match="repetition loop"):
         guard("Záchranný archeologický výzkum v obci", "rules rules rules rules rules")
 
 
-@pytest.mark.parametrize("guard", [LLMTranslator._guard_output, CT2Translator._guard])
+@pytest.mark.parametrize("guard", [LLMTranslator._guard_output])
 def test_backend_guards_reject_a_word_that_mixes_latin_and_cyrillic(guard):
     # Well inside the length ratio, no repetition: one wrong token ("в" is Cyrillic).
     source = "Ostrov u Znojma byl osídlen v době bronzové"
@@ -275,14 +263,14 @@ def test_backend_guards_reject_a_word_that_mixes_latin_and_cyrillic(guard):
     guard(source, "The island near Znojmo was settled in the Bronze Age")
 
 
-@pytest.mark.parametrize("guard", [LLMTranslator._guard_output, CT2Translator._guard])
+@pytest.mark.parametrize("guard", [LLMTranslator._guard_output])
 def test_backend_guards_raise_the_per_segment_error_for_ratio_failures(guard):
     with pytest.raises(DegenerateTranslationError, match="length ratio"):
         guard("Stručný popis nálezu.", "word " * 200)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# The batch mapper
+# Test doubles
 # ──────────────────────────────────────────────────────────────────────────────
 
 
@@ -307,23 +295,6 @@ class _Backend:
         return self.good(text)
 
 
-class _ShiftingBackend(_Backend):
-    """Keeps the line count of a batch but piles line 1+2 into slot 1 and blanks slot 2."""
-
-    def translate(self, text, src_lang, tgt_lang="en"):
-        self.calls.append(text)
-        lines = text.split("\n")
-        if len(lines) >= 3:
-            return "\n".join([f"EN:{lines[0]} EN:{lines[1]}", ""] + [f"EN:{x}" for x in lines[2:]])
-        return self.good(text)
-
-
-class _AlwaysLooping(_Backend):
-    def translate(self, text, src_lang, tgt_lang="en"):
-        self.calls.append(text)
-        return "\n".join(LOOP for _ in text.split("\n"))
-
-
 class _FlakyBackend(_Backend):
     """Loops on the first `fail_times` requests for each distinct text, then recovers.
 
@@ -346,301 +317,6 @@ class _FlakyBackend(_Backend):
                 return self.spoil(self.good(text))
             return "\n".join(LOOP for _ in text.split("\n"))
         return self.good(text)
-
-
-def test_batch_with_a_shifted_mapping_is_not_trusted():
-    counter = BatchFallbackCounter()
-    texts = ["jedna dva", "tri ctyri", "pet"]
-    results, failed = _translate_items(_ShiftingBackend(), texts, "cs", "en", counter)
-    assert results == ["EN:jedna dva", "EN:tri ctyri", "EN:pet"]
-    assert failed == set()
-    assert counter.fallback_implausible == 1 and counter.items_retried == 3
-
-
-def test_batch_items_that_stay_degenerate_are_returned_as_failed():
-    counter = BatchFallbackCounter()
-    results, failed = _translate_items(_AlwaysLooping(), ["jedna dva", "", "tri"], "cs", "en", counter)
-    assert results == ["", "", ""]
-    assert failed == {0, 2}, "blank inputs are never flagged"
-
-
-def test_batch_degenerate_error_falls_back_per_item():
-    class _RaisesOnBatch(_Backend):
-        def translate(self, text, src_lang, tgt_lang="en"):
-            self.calls.append(text)
-            if "\n" in text:
-                raise DegenerateTranslationError("loop")
-            return self.good(text)
-
-    counter = BatchFallbackCounter()
-    results, failed = _translate_items(_RaisesOnBatch(), ["jedna", "dva"], "cs", "en", counter)
-    assert results == ["EN:jedna", "EN:dva"] and not failed
-    assert counter.fallback_implausible == 1
-
-
-def test_transport_failure_in_the_per_item_loop_still_skips_the_file():
-    class _Down(_Backend):
-        def translate(self, text, src_lang, tgt_lang="en"):
-            raise TranslationError("HTTP 503 after 5 attempts")
-
-    with pytest.raises(TranslationError, match="503"):
-        _translate_items(_Down(), ["jedna", "dva"], "cs", "en", BatchFallbackCounter())
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# ALTO documents
-# ──────────────────────────────────────────────────────────────────────────────
-
-ALTO_NS = "http://www.loc.gov/standards/alto/ns-v3#"
-
-_ALTO = f"""<?xml version="1.0" encoding="UTF-8"?>
-<alto xmlns="{ALTO_NS}"><Layout><Page ID="P1" WIDTH="1000" HEIGHT="1000"><PrintSpace>
-<TextBlock ID="B1" LANG="cs">
-  <TextLine ID="B1L1"><String CONTENT="Záchranný" HPOS="1" WIDTH="9"/><String CONTENT="archeologický" HPOS="11" WIDTH="9"/></TextLine>
-  <TextLine ID="B1L2"><String CONTENT="výzkum" HPOS="1" WIDTH="9"/><String CONTENT="Vraní" HPOS="11" WIDTH="9"/></TextLine>
-  <TextLine ID="B1L3"><String CONTENT="ČOV" HPOS="1" WIDTH="9"/><String CONTENT="kanalizace" HPOS="11" WIDTH="9"/></TextLine>
-</TextBlock>
-<TextBlock ID="B2" LANG="cs">
-  <TextLine ID="B2L1"><String CONTENT="Nálezová" HPOS="1" WIDTH="9"/><String CONTENT="zpráva" HPOS="11" WIDTH="9"/></TextLine>
-  <TextLine ID="B2L2"><String CONTENT="Vojtěch" HPOS="1" WIDTH="9"/><String CONTENT="Marek" HPOS="11" WIDTH="9"/></TextLine>
-</TextBlock>
-</PrintSpace></Page></Layout></alto>
-""".encode()
-
-
-@pytest.fixture(autouse=True)
-def _no_cooldown(monkeypatch):
-    monkeypatch.setenv("TRANSLATION_RERUN_DELAY_S", "0")
-    monkeypatch.setenv("TRANSLATION_RERUN_ROUNDS", "1")
-
-
-_BLOCK_TEXTS = {"Záchranný archeologický výzkum Vraní ČOV kanalizace", "Nálezová zpráva Vojtěch Marek"}
-
-
-def _is_block_request(text):
-    """True for a block request, single or page-batched (every line is a whole block)."""
-    return all(line in _BLOCK_TEXTS for line in text.split("\n"))
-
-
-def _run_alto(tmp_path, backend, **kwargs):
-    src = tmp_path / "doc.alto.xml"
-    src.write_bytes(_ALTO)
-    out = tmp_path / "doc_en.alto.xml"
-    buffer = io.StringIO()
-    process_alto_xml(src, out, backend, "cs", "en", csv_writer=csv.writer(buffer), **kwargs)
-    root = etree.parse(str(out)).getroot()
-    strings = root.findall(f".//{{{ALTO_NS}}}String")
-    rows = list(csv.reader(io.StringIO(buffer.getvalue())))
-    return root, strings, rows
-
-
-def test_alto_healthy_backend_is_ok_throughout(tmp_path):
-    _, strings, rows = _run_alto(tmp_path, _Backend())
-    assert {r[5] for r in rows} == {STATUS_OK}
-    assert all(s.get("CONTENT") for s in strings), "no String is blanked"
-
-
-def test_alto_flaky_backend_is_recovered_by_the_end_of_document_rerun(tmp_path, caplog):
-    # Every block request loops the first time it is seen — in the batch, and again
-    # in the per-item fallback — so both blocks are flagged and only the re-run helps.
-    backend = _FlakyBackend(fail_times=1, only=_is_block_request)
-    with caplog.at_level(logging.WARNING, logger="utils"):
-        root, strings, rows = _run_alto(tmp_path, backend)
-
-    assert b"pravidla" not in etree.tostring(root)
-    assert all(s.get("CONTENT") for s in strings)
-    assert [s.get("CONTENT") for s in strings[:2]] == ["EN:Záchranný", "archeologický"]
-    # Document order, even though every block was finalised after the re-run.
-    assert [r[2] for r in rows] == ["B1L1", "B1L2", "B1L3", "B2L1", "B2L2"]
-    assert {r[5] for r in rows} == {STATUS_RERUN}
-    assert "flagged during processing" in caplog.text
-    assert "0 segment(s) left untranslated" not in caplog.text
-
-
-def test_alto_block_that_never_recovers_keeps_its_source(tmp_path, caplog):
-    source_content = [s.get("CONTENT") for s in etree.fromstring(_ALTO).iter(f"{{{ALTO_NS}}}String")]
-    with caplog.at_level(logging.WARNING, logger="utils"):
-        root, strings, rows = _run_alto(tmp_path, _AlwaysLooping())
-
-    assert [s.get("CONTENT") for s in strings] == source_content, "never blanked, never garbage"
-    assert [b.get("LANG") for b in root.iter(f"{{{ALTO_NS}}}TextBlock")] == ["cs", "cs"], "still Czech"
-    assert all(r[4] == "" and r[5] == STATUS_UNTRANSLATED for r in rows)
-    assert "left untranslated (source text kept)" in caplog.text
-
-
-def test_alto_rerun_can_be_disabled(tmp_path, monkeypatch):
-    monkeypatch.setenv("TRANSLATION_RERUN_ROUNDS", "0")
-    backend = _FlakyBackend(fail_times=1, only=_is_block_request)
-    _, _, rows = _run_alto(tmp_path, backend)
-    assert {r[5] for r in rows} == {STATUS_UNTRANSLATED}
-
-
-def test_alto_recovered_block_with_unusable_anchors_reports_the_alignment(tmp_path):
-    """`approx_alignment` outranks `rerun`: the reviewer needs to know the split is by word count.
-    A direct call with no limit collector open; in a run, the note fails the job (below)."""
-    _, strings, rows = _run_alto(tmp_path, _FlakyBackend(fail_times=1))
-    assert all(s.get("CONTENT") for s in strings)
-    assert {r[5] for r in rows} == {STATUS_APPROX}
-
-
-def test_alto_flagged_anchor_is_recovered_by_the_rerun(tmp_path):
-    # Each anchor loops in the page batch and in its first per-item request, and
-    # succeeds when the re-run asks again.
-    backend = _FlakyBackend(fail_times=1, only=lambda text: not _is_block_request(text))
-    _, strings, rows = _run_alto(tmp_path, backend)
-    assert all(s.get("CONTENT") for s in strings)
-    assert {r[5] for r in rows} == {STATUS_RERUN}
-
-
-def test_alto_unusable_anchors_fall_back_to_word_count_placement(tmp_path):
-    """Blocks fine, every line anchor looping — the old aligner would starve or flood lines. A direct
-    call with no limit collector open; in a run, the note fails the job (below)."""
-    # Block requests (single or batched) succeed; every anchor request — batched per
-    # page or one line at a time — loops.
-    backend = _FlakyBackend(fail_times=99, only=lambda text: not _is_block_request(text))
-
-    _, strings, rows = _run_alto(tmp_path, backend)
-    assert all(s.get("CONTENT") for s in strings), "every String keeps a word"
-    assert [len(r[4].split()) for r in rows] == [2, 2, 2, 2, 2]
-    assert {r[5] for r in rows} == {STATUS_APPROX}
-
-
-@pytest.mark.parametrize(
-    "backend",
-    [
-        _FlakyBackend(fail_times=1),
-        _FlakyBackend(fail_times=99, only=lambda text: not _is_block_request(text)),
-    ],
-    ids=["recovered-block", "anchors-never-usable"],
-)
-def test_alto_lines_placed_approximately_fail_the_job_without_fast_align(tmp_path, backend):
-    """D13 (atrium-project#84): exact placement was asked for (no --fast-align), and a line whose own
-    translation could not anchor its words even after the re-run had them spread by word count,
-    marked `approx_alignment` in the log, in a job that succeeded. In a run (a limit collector open,
-    as `main` and the service open one) the job now fails, as for a line kept in the source language."""
-    with collecting(), pytest.raises(ContentLimitError, match="placed approximately"):
-        _run_alto(tmp_path, backend)
-
-
-def test_alto_append_rerun_writes_alternatives_not_content(tmp_path):
-    backend = _FlakyBackend(fail_times=1, only=_is_block_request)
-    root, strings, rows = _run_alto(tmp_path, backend, output_mode=OUTPUT_MODE_APPEND)
-    assert strings[0].get("CONTENT") == "Záchranný"
-    alternative = strings[0].find(f"{{{ALTO_NS}}}ALTERNATIVE")
-    assert alternative is not None and alternative.text == "EN:Záchranný"
-    assert alternative.get("PURPOSE") == "translation:en"
-    assert {r[5] for r in rows} == {STATUS_RERUN}
-
-
-def test_alto_append_untranslated_block_gets_no_alternative(tmp_path):
-    root, strings, _ = _run_alto(tmp_path, _AlwaysLooping(), output_mode=OUTPUT_MODE_APPEND)
-    assert root.find(f".//{{{ALTO_NS}}}ALTERNATIVE") is None
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# A column whose block translation merged repeated cells (page 76 of the sample)
-# ──────────────────────────────────────────────────────────────────────────────
-#
-# The 2026-09-26 append sample, the first with a complete log, had 2095 rows all `ok`
-# — seven of them with source text and no translation. All seven were on page 76, in
-# two table columns: 42 one-number lines came back as 39 numbers (`…76 69 76 56 57 56
-# 56…` → `…76 69 56 57 56…`). A split can only cut the block translation, never insert
-# into it, so from the first merged cell on every line showed its neighbour's number
-# and the last lines none. Each line's own translation (`76` → `76`) was right.
-
-_CELLS = ["12", "76", "76", "56", "97"]
-_COLUMN = (
-    f"""<?xml version="1.0" encoding="UTF-8"?>
-<alto xmlns="{ALTO_NS}"><Layout><Page ID="P1" WIDTH="1000" HEIGHT="1000"><PrintSpace>
-<TextBlock ID="C1" LANG="cs">"""
-    + "".join(
-        f'<TextLine ID="C1L{i}"><String CONTENT="{cell}" HPOS="1" WIDTH="9"/></TextLine>'
-        for i, cell in enumerate(_CELLS, 1)
-    )
-    + "</TextBlock></PrintSpace></Page></Layout></alto>"
-).encode()
-_COLUMN_BLOCK = " ".join(_CELLS)
-
-
-class _MergingBackend(_Backend):
-    """Translates the column's block text with one repeated cell merged; *loop_cell* loops."""
-
-    def __init__(self, loop_cell=None):
-        super().__init__()
-        self.loop_cell = loop_cell
-
-    def translate(self, text, src_lang, tgt_lang="en"):
-        self.calls.append(text)
-        out = []
-        for line in text.split("\n"):
-            if line == _COLUMN_BLOCK:
-                out.append("EN:12 76 56 97")  # 4 words for 5 lines
-            elif line == self.loop_cell:
-                out.append(LOOP)
-            else:
-                out.append(self.good(line))
-        return "\n".join(out)
-
-
-def _run_column(tmp_path, backend, **kwargs):
-    src = tmp_path / "column.alto.xml"
-    src.write_bytes(_COLUMN)
-    out = tmp_path / "column_en.alto.xml"
-    buffer = io.StringIO()
-    process_alto_xml(src, out, backend, "cs", "en", csv_writer=csv.writer(buffer), **kwargs)
-    strings = etree.parse(str(out)).getroot().findall(f".//{{{ALTO_NS}}}String")
-    return strings, list(csv.reader(io.StringIO(buffer.getvalue())))
-
-
-def test_alto_column_with_merged_cells_keeps_every_cell_on_its_own_line(tmp_path, caplog):
-    with caplog.at_level(logging.WARNING, logger="utils"):
-        strings, rows = _run_column(tmp_path, _MergingBackend())
-
-    assert [s.get("CONTENT") for s in strings] == ["EN:12", "EN:76", "EN:76", "EN:56", "EN:97"]
-    assert [r[4] for r in rows] == ["EN:12", "EN:76", "EN:76", "EN:56", "EN:97"], "no shift, no blank line"
-    assert {r[5] for r in rows} == {STATUS_OK}
-    assert "1 block(s) came back with fewer words than lines of text" in caplog.text
-    assert "5 line(s) took their own line translation, 0 kept their source text" in caplog.text
-
-
-def test_alto_column_cell_without_a_usable_translation_keeps_its_source(tmp_path):
-    strings, rows = _run_column(tmp_path, _MergingBackend(loop_cell="56"))
-
-    assert [s.get("CONTENT") for s in strings] == ["EN:12", "EN:76", "EN:76", "56", "EN:97"]
-    assert [r[5] for r in rows] == [STATUS_OK, STATUS_OK, STATUS_OK, STATUS_UNTRANSLATED, STATUS_OK]
-    assert rows[3][3:5] == ["56", ""], "the log says so instead of carrying a silent blank"
-
-
-def test_alto_append_column_cell_without_a_usable_translation_gets_no_alternative(tmp_path):
-    strings, _ = _run_column(tmp_path, _MergingBackend(loop_cell="56"), output_mode=OUTPUT_MODE_APPEND)
-
-    assert [s.get("CONTENT") for s in strings] == _CELLS, "append never touches CONTENT"
-    alternatives = [s.find(f"{{{ALTO_NS}}}ALTERNATIVE") for s in strings]
-    assert [a.text if a is not None else None for a in alternatives] == ["EN:12", "EN:76", "EN:76", None, "EN:97"]
-
-
-def test_alto_fast_align_flags_a_column_with_merged_cells(tmp_path):
-    """No line translations with --fast-align: the split stays, but no line claims to be `ok`.
-    Approximate placement is the method --fast-align chooses, so a run does not fail on it (the
-    limit collector is open, as in `main` and the service)."""
-    backend = _MergingBackend()
-    with collecting() as notes:
-        _, rows = _run_column(tmp_path, backend, line_anchors=False)
-    assert notes.as_list() == []
-
-    assert {r[5] for r in rows} == {STATUS_APPROX}
-    assert rows[-1][4] == "", "the missing word still leaves a line empty"
-    assert not any(call in _CELLS for call in backend.calls), "no per-line requests are made"
-
-
-def test_alto_column_translated_in_full_is_split_as_before(tmp_path, caplog):
-    """Enough words for every line: the ordinary block split, no line-by-line placement."""
-    with caplog.at_level(logging.WARNING, logger="utils"):
-        strings, rows = _run_column(tmp_path, _Backend())
-
-    assert [s.get("CONTENT") for s in strings] == ["EN:12", "76", "76", "56", "97"], "the block's own words"
-    assert {r[5] for r in rows} == {STATUS_OK}
-    assert "fewer words than lines" not in caplog.text
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -706,112 +382,6 @@ def test_metadata_append_adds_no_sibling_for_an_untranslated_field(tmp_path):
     root, _ = _run_meta(tmp_path, backend, output_mode=OUTPUT_MODE_APPEND)
     assert _texts(root, "nazev") == ["Davle - kultovní areál 1"], "no English sibling carrying garbage"
     assert len(_texts(root, "popis")) == 2
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# A deterministic backend: the re-run has to decode differently
-# ──────────────────────────────────────────────────────────────────────────────
-#
-# `_FlakyBackend` models LINDAT: nondeterministic, cured by asking again later. A self-hosted
-# greedy decode is the opposite — the same request always gets the same reply — so asking again
-# cures nothing (translator#4, 2026-09-28). The CT2 backend therefore offers `retrying(round)`,
-# which `utils` enters for the end-of-document re-run only.
-
-
-class _DeterministicBackend(_Backend):
-    """Loops on every request made outside ``retrying()``, however often it is repeated.
-
-    Inside ``retrying(n)`` it answers from round ``cure_round`` on, like a wider search that
-    finds the sentence the greedy one lost.
-    """
-
-    def __init__(self, cure_round=1, only=None):
-        super().__init__()
-        self.cure_round = cure_round
-        self.only = only
-        self.round = 0
-        self.rounds_entered: list[int] = []
-
-    @contextlib.contextmanager
-    def retrying(self, attempt):
-        self.rounds_entered.append(attempt)
-        self.round = attempt
-        try:
-            yield
-        finally:
-            self.round = 0
-
-    def translate(self, text, src_lang, tgt_lang="en"):
-        self.calls.append(text)
-        eligible = self.only is None or self.only(text)
-        if eligible and self.round < self.cure_round:
-            return "\n".join(LOOP for _ in text.split("\n"))
-        return self.good(text)
-
-
-class _CannotVary(_DeterministicBackend):
-    """The same backend without the hook: what LINDAT, the LLM API and a test double are."""
-
-    retrying = None
-
-
-def test_a_backend_without_the_hook_is_called_as_before():
-    assert isinstance(_retrying(_CannotVary(), 1), contextlib.nullcontext)
-    assert isinstance(_retrying(MagicMock(), 1), contextlib.nullcontext), "a mock does not answer for it"
-    backend = _DeterministicBackend()
-    assert isinstance(_retrying(backend, 0), contextlib.nullcontext), "a first request is never varied"
-    with _retrying(backend, 2):
-        assert backend.round == 2
-    assert backend.rounds_entered == [2] and backend.round == 0
-
-
-def test_metadata_rerun_enters_the_backends_retry_context_per_round(tmp_path, monkeypatch):
-    monkeypatch.setenv("TRANSLATION_RERUN_ROUNDS", "2")
-    backend = _DeterministicBackend(cure_round=2)
-    root, rows = _run_meta(tmp_path, backend)
-    # Two fields, both flagged by the first pass; neither is cured in round 1, both in round 2.
-    assert backend.rounds_entered == [1, 1, 2, 2]
-    assert _texts(root, "nazev") == ["EN:Davle - kultovní areál 1"]
-    assert [r[5] for r in rows] == [STATUS_RERUN, STATUS_RERUN]
-
-
-def test_metadata_rerun_without_enough_rounds_keeps_the_source(tmp_path):
-    # One round (the default) against a backend that is only cured in round 2.
-    backend = _DeterministicBackend(cure_round=2)
-    root, rows = _run_meta(tmp_path, backend)
-    assert backend.rounds_entered == [1, 1]
-    assert _texts(root, "nazev") == ["Davle - kultovní areál 1"]
-    assert [r[5] for r in rows] == [STATUS_UNTRANSLATED, STATUS_UNTRANSLATED]
-
-
-def test_a_repeated_identical_request_recovers_nothing_without_the_hook(tmp_path):
-    """The failure the hook exists for: same request, same reply, so the re-run is wasted."""
-    _, rows = _run_meta(tmp_path, _CannotVary())
-    assert [r[5] for r in rows] == [STATUS_UNTRANSLATED, STATUS_UNTRANSLATED]
-
-
-def test_alto_blocks_are_recovered_by_a_different_decode(tmp_path):
-    backend = _DeterministicBackend(cure_round=1, only=_is_block_request)
-    root, strings, rows = _run_alto(tmp_path, backend)
-    assert b"pravidla" not in etree.tostring(root)
-    assert all(s.get("CONTENT") for s in strings)
-    assert {r[5] for r in rows} == {STATUS_RERUN}
-    # One request per flagged block, none for the line anchors (answered on the first pass).
-    assert backend.rounds_entered == [1, 1]
-    assert backend.round == 0, "the context is left again"
-
-
-def test_alto_line_anchors_are_recovered_by_a_different_decode(tmp_path):
-    backend = _DeterministicBackend(cure_round=1, only=lambda text: not _is_block_request(text))
-    _, strings, rows = _run_alto(tmp_path, backend)
-    assert all(s.get("CONTENT") for s in strings)
-    assert {r[5] for r in rows} == {STATUS_RERUN}
-    assert backend.rounds_entered and set(backend.rounds_entered) == {1}
-
-
-def test_alto_blocks_stay_as_source_when_the_decode_cannot_vary(tmp_path):
-    _, _, rows = _run_alto(tmp_path, _CannotVary(only=_is_block_request))
-    assert {r[5] for r in rows} == {STATUS_UNTRANSLATED}
 
 
 # ──────────────────────────────────────────────────────────────────────────────

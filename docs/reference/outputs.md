@@ -8,15 +8,15 @@ files, and the same record and log when the request sends a record or asks for t
 
 | Output              | Name                                                                     | Contents                                                                                         |
 |---------------------|--------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------|
-| Translated document | `<stem>_<target_lang><suffix>`, e.g. `sample_en.alto.xml`                | the same document, the same tags and coordinates; the text translated or the translation added   |
-| Translation log     | `<file>_log.csv`                                                         | one row per ALTO line or metadata field ([below](#translation-logs))                             |
+| Translated document | `<stem>_<target_lang><suffix>`, e.g. `C-TX-000000101_en.xml`             | the same record, the same tags; the named fields translated, or the translation added            |
+| Translation log     | `<file>_log.csv`                                                         | one row per translated field ([below](#translation-logs))                                        |
 | Document record     | `<doc_id>.document.json`, or `--document-json-out`                       | only when `--document-json` gave one: that record, nothing added ([below](#the-document-record)) |
 | Paradata            | `paradata/YYMMDD-HHmmss-<8 hex>_translator.json` in the output directory | the run's provenance ([paradata.md](paradata.md))                                                |
 | RO-Crate            | `ro-crate-metadata.json`                                                 | only from `atrium_rocrate.py`'s own CLI, run over finished records                               |
 
 The sample outputs in [data_samples/](../../data_samples/README.md) show the translated documents and logs of a
-`replace` run, for invented AMČR-shaped records and a synthetic ALTO page. Both folders were made with v2.0.1-beta and
-carry their paradata; neither carries a record, since a run writes one only when `--document-json` gives it.
+`replace` run, for invented AMČR-shaped records. The folder was made with v2.0.1-beta and carries its paradata; it
+carries no record, since a run writes one only when `--document-json` gives it.
 
 ## Translation logs
 
@@ -24,26 +24,21 @@ A **per-document** CSV for every processed XML file, named `<original_filename>_
 [C-TX-000000101_log.csv](../../data_samples/in-place_translated_files/xml/C-TX-000000101_log.csv)), written to
 the output directory beside the translated XML, for line-by-line review.
 
-| Column               | ALTO value                                            | Metadata value              |
-|----------------------|-------------------------------------------------------|-----------------------------|
-| `file`               | the source file name (stem)                           | the source file name (stem) |
-| `page_num`           | the page index (1-based)                              | empty                       |
-| `line_num`           | the `TextLine` element id                             | the full XPath              |
-| `text_<source_lang>` | the original `CONTENT` text of the line               | the original element text   |
-| `text_<target_lang>` | the translated text **as redistributed to that line** | the translated text         |
-| `status`             | how the line's translation was obtained (below)       | the same                    |
+| Column               | Value                                            |
+|----------------------|--------------------------------------------------|
+| `file`               | the source file name (stem)                      |
+| `page_num`           | empty (kept for the log's shape)                 |
+| `line_num`           | the field's full XPath                           |
+| `text_<source_lang>` | the original element text                        |
+| `text_<target_lang>` | the translated text                              |
+| `status`             | how the field's translation was obtained (below) |
 
 | `status`           | Meaning                                                                                                                                                                                                                    |
 |--------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `ok`               | Translated and aligned normally.                                                                                                                                                                                           |
+| `ok`               | Translated normally.                                                                                                                                                                                                       |
 | `rerun`            | Flagged during processing (a degenerate reply) and recovered by the end-of-document re-run.                                                                                                                                |
-| `approx_alignment` | ALTO with `--fast-align` only: its block came back with fewer words than lines, so the line's words were placed by source word count. Without `--fast-align` such a line fails the job (D13).                              |
-| `untranslated`     | Still degenerate after the re-run (ALTO: also a line that needed its own line translation and had no usable one). The run then fails, so a finished run has no such row; the committed samples, made before that rule, do. |
+| `untranslated`     | Still degenerate after the re-run. The run then fails, so a finished run has no such row; the committed samples, made before that rule, do.                                                                                |
 | `unsupported_lang` | `--source_lang auto` only: the segment was identified as a language the backend cannot translate, and was translated from the fallback language; review it. `untranslated` outranks it; it outranks the rest.              |
-
-**ALTO.** The target column holds the tokens *aligned and redistributed* to each physical line, not a separate
-translation of the line, so it shows exactly what was written into that line's `String` elements (or their
-`ALTERNATIVE`s in `append` mode): the log is a faithful record of the reconstruction.
 
 **Written once per document, in document order.** The log is written to `<doc>_log.csv.partial` and moved into
 place when the document is done, so the previous log stays readable, and consistent with the previous XML, for the
@@ -93,6 +88,6 @@ nlp-enrich, and the translator writes nothing into the record. It stays reserved
 for free-text metadata, so nothing asks for English entity names.
 
 **The `doc_id` is inherited** from the baseline (`--document-json`) and never re-derived from the input's file name,
-because the input can be a page (`<doc>-1.alto.xml`), not the document. The record, the log's `file`
+because the input file can be named otherwise than the document. The record, the log's `file`
 column, the default record file name and the paradata key all take the document's id; the translated file and the
 log keep the per-file name. A standalone run derives the id from the file name.

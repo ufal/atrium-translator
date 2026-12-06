@@ -44,7 +44,7 @@ class Throttle:
     """Callable enforcing an optional minimum interval between requests.
 
     ``Throttle(0.0)`` (the default) is a no-op.  Set a positive value to keep a
-    chatty caller (e.g. ALTO dual-pass, ``1 + N`` calls per block) from flooding
+    chatty caller (e.g. a long batch run) from flooding
     a shared / free-tier endpoint.
     """
 

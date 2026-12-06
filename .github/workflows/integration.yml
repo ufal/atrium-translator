@@ -11,8 +11,8 @@
 #
 #   stub-backend  — runs on every pull request. A local http.server speaks the LINDAT
 #                   and UDPipe wire formats, so the real handler, the real
-#                   LindatTranslator, the real chunker, the real ALTO
-#                   reconstruction and the real paradata write all execute with
+#                   LindatTranslator, the real chunker, the real metadata
+#                   writer and the real paradata write all execute with
 #                   nothing mocked. Offline, deterministic, no load on a shared
 #                   public research service.
 #   live-backend  — manual only. Same tests against the real LINDAT hosts. What a

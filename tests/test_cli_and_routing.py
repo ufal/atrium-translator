@@ -82,10 +82,9 @@ def test_main_parser_accepts_documented_flags():
         "--target_lang",
         "en",
         "--formats",
-        "alto.xml,txt",
+        "xml,txt",
         "--config",
         "config.txt",
-        "--alto",
         "--xpaths",
         "amcr-fields.example.txt",
         "--xsd",
@@ -99,8 +98,7 @@ def test_main_parser_accepts_documented_flags():
     assert getattr(args, "output", "out.xml") == "out.xml"
     assert getattr(args, "source_lang", "auto") == "auto"
     assert getattr(args, "target_lang", "en") == "en"
-    assert getattr(args, "formats", "alto.xml,txt") == "alto.xml,txt"
-    assert getattr(args, "alto", True) is True
+    assert getattr(args, "formats", "xml,txt") == "xml,txt"
     assert getattr(args, "xpaths", "amcr-fields.example.txt") == "amcr-fields.example.txt"
     assert getattr(args, "xsd", "schema.xsd") == "schema.xsd"
     assert getattr(args, "vocabulary", "vocabulary.csv") == "vocabulary.csv"
@@ -126,7 +124,7 @@ def test_read_config_or_equivalent_round_trip(tmp_path: Path):
 input_path = ./data_samples/my_documents
 source_lang = auto
 target_lang = en
-formats = alto.xml
+formats = xml,txt
 fields = amcr-fields.example.txt
 output = ./data_samples/translated_files
 vocabulary = data_samples/vocabulary.csv

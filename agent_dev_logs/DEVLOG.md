@@ -1,5 +1,5 @@
 # 📓 atrium-translator — agent_dev_logs/DEVLOG.md (timeline index)
-> _XML in-place translation (AMČR metadata records, ALTO). No open issue (11-28). Closed: #61 2026-11-25 (K4TEL; its export removed with the close,
+> _XML in-place translation (AMČR metadata records; the ALTO option on `research` since 2026-12-06). No open issue (11-28). Closed: #61 2026-11-25 (K4TEL; its export removed with the close,
 > `9104bd5`; the digest and plan kept), #46 2026-10-25, #4 2026-10-19, #52 2026-10-13 (the pairs of #4 and #52 removed 2026-11-19; #46's stays,
 > cited by `utils.py` and a test); Dependabot's #54 closed 2026-10-21. **Starting set of the pilot phase: v1.7.5-beta** (`17e2832`, 2026-11-04;
 > immutable, with `images.json`; atrium-project#77); v1.7.3-beta and v1.7.4-beta were tagged, not released.
@@ -1293,4 +1293,41 @@ Documentation only; no code, test or configuration change.
 * **Docs:** README, `data_samples/README.md` and `docs/reference/outputs.md` say the sample outputs were made with
   v2.0.1-beta (they said "this version"). A 2.0.2-beta run of them is not repeated here (LINDAT).
 * **Checks:** `check_version.py --tag v2.0.2-beta --require-tag` passes; the fast suite passes.
+* **Not pushed.**
+
+## 2026-12-06 — the research split: the ALTO option, `ct2` and the bake-off leave `test`
+
+* **Asked (the user, 12-04):** the default branches carry the production tool only; experimental code and docs
+  live on a `research` branch in every tool repository (motyc on atrium-keyword-extract#2, `7411504181`; the user,
+  `7411736657`). Here: the ALTO input option as a whole, the self-hosted `ct2` backend and the research tools.
+* **Moved to `research`:**
+  * ALTO: `--alto`, `--fast-align`, the batching and the dual-pass reconstruction (`utils.py`, 1,911 → 816 lines),
+    the `is_alto` and `fast_align` fields of `/translate`, `tests/test_alignment.py`, `tests/fixtures/sample.alto.xml`,
+    the ALTO cases of about 20 test files, the synthetic ALTO page and its outputs;
+  * `ct2`: `processors/ct2_translator.py`, `requirements-ct2.txt`, its limits, registry entry, licence rows and tests,
+    `data_samples/ct2_translated_files/`;
+  * research tools: `eval/bakeoff.py`, `eval/requirements-eval.txt`, `eval/results/`, `eval/langid_report.py`,
+    `docs/evaluation/backends.md`.
+* **Stays:** metadata translation through LINDAT, `openai_compatible`, `--output-mode append`, Tag-and-Protect with
+  `load_vocab.py`, `eval/lindat_probe.py`, `amcr-fields.example.txt`, `amcr-inputs.example.txt`.
+* **Refused now:** an ALTO file, told by its root element (`utils.xml_kind`). A folder scan leaves `*.alto.xml` out;
+  any other ALTO file fails its document (exit 3); `/translate` answers 422 `alto_not_translated`. The command line
+  requires `--xpaths`. `TranslateResponse.type` stays, always `metadata`; `/info` lists `AMCR Metadata XML` only; the
+  run config loses `mode` and `fast_align`, and the paradata lose `detected_kind`.
+* **Shared:** the hub pin `0ba471d`; `atrium_document.schema.json`, `atrium_rocrate.py` and
+  `tests/test_atrium_rocrate.py` re-vendored (atrium-project#104); `service/openapi.json` re-exported (the record
+  schema's further terms; the removed request fields).
+* **Docs:** README, the service README, usage, how-it-works, configuration, development, the references (CLI, outputs,
+  paradata, licences, vocabulary), the decisions (backend choice, output mode, history), `translation-backends.md`,
+  `data_samples/README.md`, CONTRIBUTING (the `research` row and section; the `v2.1.0-beta` row). Links to moved pages
+  point to the `research` branch.
+* **CI:** `max-skips` 4 → 3: the three ALTO tests that skipped are gone.
+* **Checks:** the test lane: 1001 passed, 3 skipped, coverage 85 %. The meta-contract lane (`requirements-test.txt`
+  alone): 36 passed. The stub integration lane: 7 passed. ruff check and format; the hub's `docs_check.py`,
+  `runbook_check.py` and `ci/image_closure.py`.
+* **Branch:** `research` is cut from `test` before this pull request merges. Afterwards it takes fixes from `test`
+  file by file, never by merge or rebase: either replays the split and deletes the moved files (found 12-06 on
+  nlp-enrich).
+* **Follow-up:** the `agent-skill` branch's client sends no field list, so the service on `test` refuses what it sends
+  (`missing_xpaths`, or `alto_not_translated` for an ALTO page).
 * **Not pushed.**

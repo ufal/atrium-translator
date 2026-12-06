@@ -15,22 +15,11 @@ client = TestClient(app)
 
 MULTI_DOT_DOC_ID = "CTX000000001.v2"
 
-_ALTO_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
-<alto xmlns="http://www.loc.gov/standards/alto/ns-v2#">
-  <Layout>
-    <Page ID="P1" PHYSICAL_IMG_NR="1" WIDTH="1000" HEIGHT="1000">
-      <PrintSpace>
-        <TextBlock ID="TB1">
-          <TextLine ID="L1">
-            <String ID="S1" CONTENT="Dobr\xc3\xbd"/>
-            <String ID="S2" CONTENT="den"/>
-          </TextLine>
-        </TextBlock>
-      </PrintSpace>
-    </Page>
-  </Layout>
-</alto>
+_RECORD_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
+<amcr:amcr xmlns:amcr="https://api.aiscr.cz/schema/amcr/2.2/"><amcr:nazev>Dobr\xc3\xbd den</amcr:nazev></amcr:amcr>
 """
+#: The field list /translate needs (D34), for the record above.
+_FORM = {"xpaths": "//amcr:amcr/amcr:nazev"}
 
 
 def _parts(response) -> dict:
@@ -51,13 +40,11 @@ def _json_part(response) -> dict:
 def test_info_endpoint():
     response = client.get("/info")
     assert response.status_code == 200
-    assert "ALTO XML" in response.json()["supported_formats"]
+    assert response.json()["supported_formats"] == ["AMCR Metadata XML"]
 
 
 def test_translate_rejects_non_xml():
-    response = client.post(
-        "/translate", files={"file": ("test.txt", b"dummy content", "text/plain")}, data={"is_alto": "true"}
-    )
+    response = client.post("/translate", files={"file": ("test.txt", b"dummy content", "text/plain")}, data=_FORM)
     # §4.4: a type this endpoint does not read is 415 `unsupported_media_type` (a bare 422
     # before atrium-project#32 round 2; a 400 before that), with the accepted suffix.
     assert response.status_code == 415
@@ -69,9 +56,7 @@ def test_translate_rejects_non_xml():
 def test_translate_refuses_an_unusable_file_name_as_422():
     """A name that cannot become a file (a bare path, over the length cap) stays a 422:
     it is unusable input, not a media type."""
-    response = client.post(
-        "/translate", files={"file": ("..", b"<alto/>", "application/xml")}, data={"is_alto": "true"}
-    )
+    response = client.post("/translate", files={"file": ("..", _RECORD_XML, "application/xml")}, data=_FORM)
     assert response.status_code == 422
     assert response.json()["detail"] == "The upload has no usable file name."
 
@@ -79,7 +64,7 @@ def test_translate_refuses_an_unusable_file_name_as_422():
 def test_translate_upload_size_limit():
     oversized_content = b"x" * (MAX_UPLOAD_BYTES + 1)
     response = client.post(
-        "/translate", files={"file": ("large.alto.xml", oversized_content, "application/xml")}, data={"is_alto": "true"}
+        "/translate", files={"file": ("large.xml", oversized_content, "application/xml")}, data=_FORM
     )
     assert response.status_code == 413
     assert "File too large" in response.json()["detail"]
@@ -92,7 +77,7 @@ def test_translate_logs_components(mock_log_component, mock_process_single_file)
 
     def _write_and_succeed(file_path=None, output_file=None, **kwargs):
         if output_file is not None:
-            output_file.write_bytes(b"<alto/>")
+            output_file.write_bytes(_RECORD_XML)
         return True, 0
 
     mock_process_single_file.side_effect = _write_and_succeed
@@ -105,11 +90,10 @@ def test_translate_logs_components(mock_log_component, mock_process_single_file)
     fake_models = {"translator": fake_translator, "identifier": MagicMock()}
 
     with patch("service.api.models", fake_models):
-        valid_xml_content = b"<alto></alto>"
         response = client.post(
             "/translate?source_lang=auto",
-            files={"file": ("test.alto.xml", valid_xml_content, "application/xml")},
-            data={"is_alto": "true"},
+            files={"file": ("test.xml", _RECORD_XML, "application/xml")},
+            data=_FORM,
         )
 
     assert response.status_code == 200
@@ -125,7 +109,7 @@ def test_translate_happy_path(mock_process_single_file):
 
     def fake_process(file_path=None, output_file=None, **kwargs):
         if output_file is not None:
-            output_file.write_bytes(b"<alto><String CONTENT='translated'/></alto>")
+            output_file.write_bytes(b"<record>translated</record>")
         return True, 0
 
     mock_process_single_file.side_effect = fake_process
@@ -138,16 +122,15 @@ def test_translate_happy_path(mock_process_single_file):
     fake_models = {"translator": fake_translator, "identifier": MagicMock()}
 
     with patch("service.api.models", fake_models):
-        valid_xml_content = b"<alto><String CONTENT='original'/></alto>"
         response = client.post(
             "/translate?source_lang=cs&target_lang=en",
-            files={"file": ("test.alto.xml", valid_xml_content, "application/xml")},
-            data={"is_alto": "true"},
+            files={"file": ("test.xml", _RECORD_XML, "application/xml")},
+            data=_FORM,
         )
 
     assert response.status_code == 200
     assert "application/xml" in response.headers["content-type"]
-    assert 'attachment; filename="test_en.alto.xml"' in response.headers["content-disposition"]
+    assert 'attachment; filename="test_en.xml"' in response.headers["content-disposition"]
     assert b"translated" in response.content
 
 
@@ -158,13 +141,13 @@ def test_translate_real_pipeline_keeps_the_multi_dot_doc_id():
     lived here unseen:
 
     * `f"{file.filename.split('.')[0]}.document.json"` truncated the doc_id at the FIRST dot,
-      so an upload named `CTX000000001.v2.alto.xml` was answered with a record the client
+      so an upload named `CTX000000001.v2.xml` was answered with a record the client
       filed under `CTX000000001` while the record inside said `CTX000000001.v2`;
     * the args Namespace carried no `backend`, so `args.backend` raised AttributeError inside
       process_single_file's catch-all and the endpoint answered 500 to every real upload.
 
     Both are invisible to a test that mocks the very function under test — the same
-    structural blindness the review pass recorded as J1 in the alto service.
+    structural blindness the review pass recorded as J1 in alto-postprocess's service.
     """
     baseline = json.dumps(
         {
@@ -186,10 +169,10 @@ def test_translate_real_pipeline_keeps_the_multi_dot_doc_id():
         response = client.post(
             "/translate?source_lang=cs&target_lang=en",
             files={
-                "file": (f"{MULTI_DOT_DOC_ID}.alto.xml", _ALTO_XML, "application/xml"),
+                "file": (f"{MULTI_DOT_DOC_ID}.xml", _RECORD_XML, "application/xml"),
                 "document_json": (f"{MULTI_DOT_DOC_ID}.document.json", baseline, "application/json"),
             },
-            data={"is_alto": "true"},
+            data=_FORM,
         )
 
     assert response.status_code == 200, response.content[:400]
@@ -231,10 +214,10 @@ def test_translate_real_pipeline_accretes_onto_a_seed_keyed_unlike_the_upload():
         response = client.post(
             "/translate?source_lang=cs&target_lang=en",
             files={
-                "file": ("scan.alto.xml", _ALTO_XML, "application/xml"),
+                "file": ("scan.xml", _RECORD_XML, "application/xml"),
                 "document_json": ("seed.document.json", seed, "application/json"),
             },
-            data={"is_alto": "true"},
+            data=_FORM,
         )
 
     assert response.status_code == 200, response.content[:400]
@@ -262,24 +245,23 @@ _AMCR_SEED = {
 
 
 def _translate(response_format=None, seed=_AMCR_SEED):
-    files = {"file": ("scan.alto.xml", _ALTO_XML, "application/xml")}
+    files = {"file": ("scan.xml", _RECORD_XML, "application/xml")}
     if seed is not None:
         files["document_json"] = ("seed.document.json", json.dumps(seed).encode(), "application/json")
-    data = {"is_alto": "true", **({"response_format": response_format} if response_format else {})}
+    data = {**_FORM, **({"response_format": response_format} if response_format else {})}
     with patch("service.api.models", _fake_models()):
         return client.post("/translate?source_lang=cs&target_lang=en", files=files, data=data)
 
 
 def _assert_the_run_of(record, action):
-    """The action passes the shared contract check (paradata 3.0, atrium-project#84). An ALTO
-    translation is research use, not a pipeline step: it read the original and stored nothing,
-    and the record it was sent comes back unchanged."""
+    """The action passes the shared contract check (paradata 3.0, atrium-project#84): it read
+    `metadata` and wrote `metadata-en`, and the record it was sent comes back unchanged."""
     from atrium_rocrate import action_problems
 
     assert action_problems(action) == []
     assert record == {**_AMCR_SEED, "schema_version": "2.0", "record_type": "atrium-document"}
-    assert [entity["name"] for entity in action["object"]] == ["original"]
-    assert "result" not in action
+    assert [entity["name"] for entity in action["object"]] == ["metadata"]
+    assert [entity["name"] for entity in action["result"]] == ["metadata-en"]
 
 
 def test_an_amcr_seed_keeps_its_identity_and_the_multipart_form_carries_the_run():
@@ -289,7 +271,7 @@ def test_an_amcr_seed_keeps_its_identity_and_the_multipart_form_carries_the_run(
     assert response.status_code == 200, response.content[:400]
     parts = _parts(response)
     assert list(parts) == [
-        "scan_en.alto.xml",
+        "scan_en.xml",
         "C-000000102A.document.json",
         "limits_applied.json",
         "paradata.json",
@@ -306,7 +288,7 @@ def test_a_json_response_carries_the_run_and_a_bare_xml_one_does_not():
 
     body = _translate("json", seed=None).json()
     assert "document_json" not in body
-    assert "result" not in body["paradata"]
+    assert [entity["name"] for entity in body["paradata"]["result"]] == ["metadata-en"]
 
     response = _translate(seed=None)
     assert response.headers["content-type"].startswith("application/xml")
@@ -314,14 +296,12 @@ def test_a_json_response_carries_the_run_and_a_bare_xml_one_does_not():
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Metadata mode through the API (issue #46)
+# Metadata records through the API (issue #46)
 #
-# Every /translate test above either mocks process_single_file or passes
-# is_alto=true, so no test had ever driven the endpoint's metadata path. That gap
-# hid two defects at once: the handler passed a hard-coded empty XPath list to
-# process_single_file, and `is_alto` was bound from the query string while every
-# caller in this file sends it in the multipart body. Together they meant
-# `is_alto=false` produced HTTP 200 and an untranslated document — the worst
+# The endpoint's metadata path once went untested, which hid two defects at once: the
+# handler passed a hard-coded empty XPath list to process_single_file, and a form field
+# was bound from the query string while every caller in this file sends it in the
+# multipart body. Together they meant HTTP 200 and an untranslated document — the worst
 # possible answer, because a caller cannot distinguish it from success.
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -350,17 +330,14 @@ def _metadata_translator():
 
 
 def test_translate_metadata_mode_actually_translates():
-    """The assertion that would have caught both defects.
-
-    `is_alto` is sent in the BODY, the way every other caller in this file sends it,
-    and the response must come back with the field translated rather than echoed.
-    """
+    """The assertion that would have caught both defects: the response must come back with
+    the field translated rather than echoed."""
     models_patch = {"translator": _metadata_translator(), "identifier": MagicMock()}
     with patch("service.api.models", models_patch):
         response = client.post(
             "/translate",
             files={"file": ("C-L000000103.xml", _AMCR_XML, "application/xml")},
-            data={"is_alto": "false", "source_lang": "cs", "xpaths": _AMCR_XPATH},
+            data={"source_lang": "cs", "xpaths": _AMCR_XPATH},
         )
 
     assert response.status_code == 200, response.content[:400]
@@ -373,7 +350,7 @@ def test_translate_metadata_mode_refuses_without_a_field_list(xpaths):
     """The field list comes with the request (D34): without one, a 422 that names the field,
     never a 200 with an unchanged document, and never a default list."""
     models_patch = {"translator": _metadata_translator(), "identifier": MagicMock()}
-    data = {"is_alto": "false", **({"xpaths": xpaths} if xpaths is not None else {})}
+    data = {"xpaths": xpaths} if xpaths is not None else {}
     with patch("service.api.models", models_patch):
         response = client.post(
             "/translate",
@@ -394,7 +371,7 @@ def test_translate_refuses_an_xpath_that_cannot_be_evaluated(bad_xpath):
         response = client.post(
             "/translate",
             files={"file": ("C-L000000103.xml", _AMCR_XML, "application/xml")},
-            data={"is_alto": "false", "xpaths": f"//amcr:amcr/amcr:dokument/amcr:popis\n{bad_xpath}"},
+            data={"xpaths": f"//amcr:amcr/amcr:dokument/amcr:popis\n{bad_xpath}"},
         )
 
     assert response.status_code == 422
@@ -413,7 +390,7 @@ def test_the_field_list_and_the_distributions_are_in_the_paradata():
         response = client.post(
             "/translate",
             files={"file": ("C-L000000103.xml", _AMCR_XML, "application/xml")},
-            data={"is_alto": "false", "source_lang": "cs", "xpaths": _AMCR_XPATH, "response_format": "json"},
+            data={"source_lang": "cs", "xpaths": _AMCR_XPATH, "response_format": "json"},
         )
     assert response.status_code == 200, response.text[:400]
     body = response.json()
@@ -430,16 +407,23 @@ def test_the_field_list_and_the_distributions_are_in_the_paradata():
     assert "Davle" not in json.dumps(action), "no field text in the paradata"
 
 
-def test_translate_alto_mode_is_unaffected_by_missing_xpaths():
-    """ALTO needs no XPaths, so a missing fields file must not refuse ALTO work."""
+_ALTO_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
+<alto xmlns="http://www.loc.gov/standards/alto/ns-v4#"><Layout/></alto>
+"""
+
+
+@pytest.mark.parametrize("name", ["page.alto.xml", "page.xml"])
+def test_translate_refuses_an_alto_upload(name):
+    """The translator translates metadata records only: an ALTO file, told by its root element
+    whatever its name, is refused before anything is translated."""
     translator = _metadata_translator()
     with patch("service.api.models", {"translator": translator, "identifier": MagicMock()}):
         response = client.post(
-            "/translate?source_lang=cs",
-            files={"file": ("page.alto.xml", _ALTO_XML, "application/xml")},
-            data={"is_alto": "true"},
+            "/translate?source_lang=cs", files={"file": (name, _ALTO_XML, "application/xml")}, data=_FORM
         )
-    assert response.status_code == 200, response.content[:400]
+    assert response.status_code == 422
+    assert response.json()["cause"] == "alto_not_translated"
+    translator.translate.assert_not_called()
 
 
 def test_translate_append_mode_keeps_the_source_field():
@@ -449,7 +433,7 @@ def test_translate_append_mode_keeps_the_source_field():
         response = client.post(
             "/translate",
             files={"file": ("C-L000000103.xml", _AMCR_XML, "application/xml")},
-            data={"is_alto": "false", "source_lang": "cs", "output_mode": "append", "xpaths": _AMCR_XPATH},
+            data={"source_lang": "cs", "output_mode": "append", "xpaths": _AMCR_XPATH},
         )
 
     assert response.status_code == 200, response.content[:400]
@@ -459,17 +443,18 @@ def test_translate_append_mode_keeps_the_source_field():
     assert b'xml:lang="en"' in body, "the added half must be labelled"
 
 
-def test_is_alto_is_honoured_from_the_query_string_too():
+def test_form_fields_are_honoured_from_the_query_string_too():
     """Both call shapes must keep working — callers in this repo are split between them."""
     models_patch = {"translator": _metadata_translator(), "identifier": MagicMock()}
     with patch("service.api.models", models_patch):
         response = client.post(
-            "/translate?is_alto=false&source_lang=cs",
+            "/translate?output_mode=append&source_lang=cs",
             files={"file": ("C-L000000103.xml", _AMCR_XML, "application/xml")},
             data={"xpaths": _AMCR_XPATH},
         )
     assert response.status_code == 200, response.content[:400]
     assert b"EN:Davle - kultovni areal" in response.content
+    assert b'xml:lang="cs">Davle - kultovni areal' in response.content, "append, read from the query"
 
 
 def test_the_backend_components_are_in_the_paradata():
@@ -477,7 +462,7 @@ def test_the_backend_components_are_in_the_paradata():
     its own terms (paradata 3.0, atrium-project#84): no licence is computed from them."""
 
     def _write_output(input_path, output_path, *args, **kwargs):
-        output_path.write_bytes(b"<alto/>")
+        output_path.write_bytes(_RECORD_XML)
 
     translator = MagicMock()
     translator.name = "lindat"
@@ -487,12 +472,12 @@ def test_the_backend_components_are_in_the_paradata():
 
     with (
         patch("service.api.models", {"translator": translator, "identifier": None}),
-        patch("main.process_alto_xml", side_effect=_write_output),
+        patch("main.process_metadata_xml", side_effect=_write_output),
     ):
         response = client.post(
             "/translate?source_lang=cs&target_lang=en",
-            files={"file": ("page.alto.xml", b"<alto/>", "application/xml")},
-            data={"is_alto": "true", "response_format": "json"},
+            files={"file": ("record.xml", _RECORD_XML, "application/xml")},
+            data={**_FORM, "response_format": "json"},
         )
 
     assert response.status_code == 200, response.text

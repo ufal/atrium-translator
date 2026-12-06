@@ -43,7 +43,7 @@ The hard problem in this tool is not translation. ALTO stores text *spatially*: 
 the context across lines and gives poor output. Translating the block gives fluent text but discards the structure
 that has to be kept.
 
-The resolution is the [dual-pass reconstruction](../how-it-works.md#alto-dual-pass-reconstruction) of v0.5.0. It does
+The resolution is the [dual-pass reconstruction](https://github.com/ufal/atrium-translator/blob/research/docs/how-it-works.md#alto-dual-pass-reconstruction) of v0.5.0. It does
 both and uses the second pass only as a ruler. It is the most consequential design decision in the repository. It is
 also the reason some output boxes end up empty or holding several words: the word-to-box correspondence in a
 translated ALTO is *constructed by the bucketing*, not observed.
@@ -177,7 +177,7 @@ config`. It also brought Docker, the API, the environment and deployment into th
   first `ct2` run had fallen back to CUDA 12.3, whose cuBLAS predates Blackwell. So `warm()` now runs a record-sized
   probe and names the fix. The final jobs decided it. LINDAT stays the default, Qwen3.8-27B through
   `openai_compatible` is the self-hosted alternative, and EuroLLM is not recommended
-  ([the decision](backend-choice.md), [the evidence](../evaluation/backends.md)). v1.5.0-beta was released the same
+  ([the decision](backend-choice.md), [the evidence](https://github.com/ufal/atrium-translator/blob/research/docs/evaluation/backends.md)). v1.5.0-beta was released the same
   day, this repository's first immutable release.
 - **10-21.** #4 closed. The images carry the FastText model at a pinned revision, checked by SHA-256 at build
   (`LANG_ID_MODEL_PATH`, atrium-project#77). They have done so since v1.6.0-beta; earlier images download the model at
@@ -195,6 +195,7 @@ config`. It also brought Docker, the API, the environment and deployment into th
 |---------------|------------------------------------------------------------------------------------------------------------------------------------|
 | `master`      | the default branch and the released code; merged by maintainers only                                                               |
 | `test`        | the integration branch that changes are staged on; every pull request targets it                                                   |
+| `research`    | `test` plus the experimental parts: the ALTO input option, the `ct2` backend, the bake-off (since 2.1.0-beta); never released      |
 | `main`        | the repository's initial commit, not the default branch and not used for development                                               |
 | `agent-skill` | a reduced repackaging for coding agents, with a `SKILL.md`, a stdlib-only client and a web frontend that exists on no other branch |
 | `gh-pages`    | the landing card at [ufal.github.io/atrium-translator](https://ufal.github.io/atrium-translator/)                                  |
@@ -206,5 +207,6 @@ config`. It also brought Docker, the API, the environment and deployment into th
   [#52](https://github.com/ufal/atrium-translator/issues/52) (source languages the backend cannot translate). All
   three are closed; [the closed issues](https://github.com/ufal/atrium-translator/issues?q=is%3Aissue+is%3Aclosed) are
   on GitHub.
-- [evaluation/backends.md](../evaluation/backends.md): the nine-candidate comparison behind #4.
+- [evaluation/backends.md](https://github.com/ufal/atrium-translator/blob/research/docs/evaluation/backends.md), on the `research` branch: the nine-candidate
+  comparison behind #4.
 - The Release History in [CONTRIBUTING.md](../../CONTRIBUTING.md#release-history): the release-by-release view.

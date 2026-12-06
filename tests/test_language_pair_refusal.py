@@ -37,15 +37,10 @@ from service.api import app
 
 LINDAT_MODELS = ["cs-en", "de-en", "fr-en", "pl-en", "ru-en", "uk-en", "en-cs", "uk-cs"]
 
-_ALTO = """<?xml version="1.0" encoding="UTF-8"?>
-<alto xmlns="http://www.loc.gov/standards/alto/ns-v2#">
-  <Layout><Page ID="P1" PHYSICAL_IMG_NR="1" WIDTH="100" HEIGHT="100">
-    <PrintSpace><TextBlock ID="B1"><TextLine ID="L1">
-      <String ID="S1" CONTENT="Ahoj" HPOS="0" VPOS="0" WIDTH="10" HEIGHT="5"/>
-    </TextLine></TextBlock></PrintSpace>
-  </Page></Layout>
-</alto>
+_RECORD = """<?xml version="1.0" encoding="UTF-8"?>
+<amcr:amcr xmlns:amcr="https://api.aiscr.cz/schema/amcr/2.2/"><amcr:nazev>Davle</amcr:nazev></amcr:amcr>
 """
+_XPATH = "//amcr:amcr/amcr:nazev"
 
 
 def _lindat(models=LINDAT_MODELS, fallback=False):
@@ -117,8 +112,8 @@ def test_the_backstop_fails_the_file_not_the_segment():
 def isolated(tmp_path, monkeypatch):
     """Run from a directory with no config.txt, so argv alone decides."""
     monkeypatch.chdir(tmp_path)
-    doc = tmp_path / "sample.alto.xml"
-    doc.write_text(_ALTO)
+    (tmp_path / "record.xml").write_text(_RECORD)
+    (tmp_path / "fields.txt").write_text(_XPATH + "\n")
     return tmp_path
 
 
@@ -130,26 +125,34 @@ def _run(monkeypatch, translator, *argv) -> int:
 
 
 def test_explicit_untranslatable_source_is_a_usage_error(isolated, monkeypatch, capsys):
-    code = _run(monkeypatch, _lindat(), str(isolated / "sample.alto.xml"), "--alto", "--source_lang", "hu")
+    code = _run(monkeypatch, _lindat(), str(isolated / "record.xml"), "--xpaths", "fields.txt", "--source_lang", "hu")
     assert code == EXIT_USAGE
     out = capsys.readouterr().out
     assert "Cannot translate hu → en" in out and "--source_lang" in out
 
 
 def test_untranslatable_target_is_refused(isolated, monkeypatch, capsys):
-    argv = (str(isolated / "sample.alto.xml"), "--alto", "--source_lang", "cs", "--target_lang", "it")
+    argv = (str(isolated / "record.xml"), "--xpaths", "fields.txt", "--source_lang", "cs", "--target_lang", "it")
     assert _run(monkeypatch, _lindat(), *argv) == EXIT_USAGE
     assert "no 'cs-it' model" in capsys.readouterr().out
 
 
 def test_unsupported_default_source_lang_is_refused_in_auto_mode(isolated, monkeypatch, capsys):
-    argv = (str(isolated / "sample.alto.xml"), "--alto", "--source_lang", "auto", "--default-source-lang", "la")
+    argv = (
+        str(isolated / "record.xml"),
+        "--xpaths",
+        "fields.txt",
+        "--source_lang",
+        "auto",
+        "--default-source-lang",
+        "la",
+    )
     assert _run(monkeypatch, _lindat(), *argv) == EXIT_USAGE
     assert "--default-source-lang" in capsys.readouterr().out
 
 
 def test_a_missing_vocabulary_is_a_usage_error(isolated, monkeypatch, capsys):
-    argv = (str(isolated / "sample.alto.xml"), "--alto", "--source_lang", "cs", "--vocabulary", "nope.csv")
+    argv = (str(isolated / "record.xml"), "--xpaths", "fields.txt", "--source_lang", "cs", "--vocabulary", "nope.csv")
     assert _run(monkeypatch, _lindat(), *argv) == EXIT_USAGE
     assert "nope.csv does not exist" in capsys.readouterr().out
 
@@ -159,21 +162,10 @@ def test_a_backend_that_cannot_start_is_a_usage_error(isolated, monkeypatch, cap
         raise TranslationError("LLM_EXTRA_BODY is not valid JSON")
 
     monkeypatch.setattr(main_module, "get_backend", broken)
-    monkeypatch.setattr("sys.argv", ["main.py", str(isolated / "sample.alto.xml"), "--alto", "--source_lang", "cs"])
+    argv = ["main.py", str(isolated / "record.xml"), "--xpaths", "fields.txt", "--source_lang", "cs"]
+    monkeypatch.setattr("sys.argv", argv)
     assert main_module.main() == EXIT_USAGE
     assert "cannot start: LLM_EXTRA_BODY" in capsys.readouterr().out
-
-
-def test_a_model_that_cannot_run_stops_the_cli_before_any_file(isolated, monkeypatch, capsys):
-    """ct2's warm() probe failing (no CUDA 12 cuBLAS) is a usage error, not 1,230 failed segments."""
-
-    def warm():
-        raise TranslationError("CTranslate2 loaded the model but cannot run it on CT2_DEVICE='cuda': libcublas.so.12")
-
-    backend = SimpleNamespace(name="ct2", supported_languages=lambda: ["cs", "en"], vocabulary={}, warm=warm)
-    argv = (str(isolated / "sample.alto.xml"), "--alto", "--source_lang", "cs", "--backend", "ct2")
-    assert _run(monkeypatch, backend, *argv) == EXIT_USAGE
-    assert "ct2 backend cannot start: CTranslate2 loaded the model" in capsys.readouterr().out
 
 
 # ── the service ───────────────────────────────────────────────────────────────
@@ -183,8 +175,8 @@ def _post(source_lang=None, target_lang=None):
     query = "&".join(f"{k}={v}" for k, v in (("source_lang", source_lang), ("target_lang", target_lang)) if v)
     return TestClient(app).post(
         f"/translate?{query}",
-        files={"file": ("test.alto.xml", _ALTO.encode(), "application/xml")},
-        data={"is_alto": "true"},
+        files={"file": ("record.xml", _RECORD.encode(), "application/xml")},
+        data={"xpaths": _XPATH},
     )
 
 
