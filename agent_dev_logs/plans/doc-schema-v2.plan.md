@@ -1,5 +1,6 @@
 # Strategy — [atrium-project#84](https://github.com/ufal/atrium-project/issues/84) (doc-schema-v2): the translator's metadata-en job
 
+> _**Refreshed 2026-12-06 (evening)**: #76 merged; the record and paradata contract is unchanged; Status — 12-06._
 > _**Refreshed 2026-12-06**: the synthetic ALTO page, its outputs and the ALTO option moved to the `research` branch (the research split); the three invented records and their metadata outputs stay._
 >
 > _**Refreshed 2026-11-30** (Status — 11-30: synthetic samples, the defaults, invalid XPaths refused, the paradata file names)._
@@ -24,6 +25,8 @@
 > contract digest.
 > This file is this repository's slice only; the repository has no open issue. Its 11-11 version
 > (written before the issue existed) is superseded; the section "2026-11-12" is the current reading._
+
+**Status (2026-12-06)**: 🟡 **#76 merged (`9e2de84`): metadata records only, so the synthetic ALTO page, the ALTO option, `ct2`, the bake-off and `eval/langid_report.py` named below are on the `research` branch. The record (handed back unchanged) and the paradata of `metadata-en` are unchanged. 2.1.0-beta is tagged once the split is approved.**
 
 **Status (2026-11-30)**: 🟡 **Prepared for v2.0.1-beta (not pushed): three invented records and the synthetic ALTO page replace the real samples (atrium-project#16, outputs regenerated through LINDAT); the batch image starts with `--help`; an XPath that cannot be evaluated is refused; paradata file names that cannot collide. See "Status — 11-30".**
 

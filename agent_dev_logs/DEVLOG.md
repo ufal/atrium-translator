@@ -5,8 +5,10 @@
 > immutable, with `images.json`; atrium-project#77); v1.7.3-beta and v1.7.4-beta were tagged, not released.
 > Since: **v1.7.8-beta** (11-06, the Galaxy entry point); v1.7.6-beta and v1.7.7-beta were tagged, not
 > released · **v2.0.0-beta** (2026-11-28, `a2559aa`: atrium-project#84's decisions 1 and 2; immutable, with
-> `images.json`). `test` = `master` = the tag. Hub workflows pinned to `ff0a8ea` (`v1`). Latest entry:
-> 2026-11-28 (later: the command line and the service aligned on paradata 3.0; #68). Twelve-factor detail lives in the hub:
+> `images.json`); then **v2.0.1-beta** (12-02) and **v2.0.2-beta** (12-04). `test` = `master` = `9e2de84`: the research
+> split (#76), unreleased until 2.1.0-beta; `research` holds the experiments and takes the files `test` updated by name at
+> each tag release. Hub workflows pinned to `0ba471d` (`v1`). Latest entry: 2026-12-06 (before 2.1.0-beta: the moved
+> parts named with links; not pushed). Twelve-factor detail lives in the hub:
 > `ufal/atrium-project/agent_dev_logs/{digests,plans}/53.*`._
 > _Per-issue detail: `digests/{46,61}.digest.md` · `plans/{46,61}.plan.md` · `issues/` exports (source of truth; none while no issue is open). Cross-repo/hub
 > history lives in `ufal/atrium-project/agent_dev_logs/DEVLOG.md` (deduplicated out of this file)._
@@ -1330,4 +1332,22 @@ Documentation only; no code, test or configuration change.
   nlp-enrich).
 * **Follow-up:** the `agent-skill` branch's client sends no field list, so the service on `test` refuses what it sends
   (`missing_xpaths`, or `alto_not_translated` for an ALTO page).
+* **Not pushed.**
+
+## 2026-12-06 — before 2.1.0-beta: the moved parts named with their links
+
+* **Asked (the user, 12-06):** review `test`, `master` and `research` and close the gaps before 2.1.0-beta; `research`
+  never tracks `test` and takes the files `test` updated by name at each tag release.
+* **Found:** #76 merged as `9e2de84`; `research` (`4571345`) synced from it by file, no file lost, no old pin. The
+  README named only the bake-off on `research`; `data_samples/README.md` did not name the moved samples; the
+  `v2.1.0-beta` row left out `processors/ct2_translator.py`, `eval/requirements-eval.txt`, the samples and the
+  tests; the v0.5.0 note still pointed to `tests/test_alignment.py` as if on `test`.
+* **Docs:** the README's "On the `research` branch" section names every moved part with a link and says none is a
+  pipeline step; `data_samples/README.md` names the moved samples; the `v2.1.0-beta` row is complete and links the
+  branch; CONTRIBUTING's research section says how it is synced.
+* **Logs:** a Status line in `doc-schema-v2.plan.md`.
+* **Still open, reported:** the `agent-skill` branch's client offers ALTO and sends no field list by default; this
+  round's agent-skill pull request makes it metadata-only.
+* **The sync at each tag:** the pull request carries this repository's script, rehearsed with this branch standing in
+  for `v2.1.0-beta`.
 * **Not pushed.**

@@ -133,6 +133,23 @@ them: the linguistic layer, the entities, the TEITOK file and the English metada
 
 More: the service's [Known limits](service/README.md#known-limits).
 
+## On the `research` branch
+
+What left this tool's releases in 2.1.0-beta is on the
+[`research` branch](https://github.com/ufal/atrium-translator/tree/research), which has no CI, images or releases
+([CONTRIBUTING](CONTRIBUTING.md#the-research-branch) says how it is kept in step). None of it is a pipeline step.
+
+- **ALTO translation** with its dual-pass reconstruction: `--alto`, `--fast-align` and the service's `is_alto` and
+  `fast_align`, in [`utils.py`](https://github.com/ufal/atrium-translator/blob/research/utils.py) and [`main.py`](https://github.com/ufal/atrium-translator/blob/research/main.py); the
+  [sample page](https://github.com/ufal/atrium-translator/blob/research/data_samples/my_documents/sample.alto.xml), its [translation](https://github.com/ufal/atrium-translator/tree/research/data_samples/in-place_translated_files/alto)
+  and `tests/test_alignment.py`.
+- **The self-hosted `ct2` backend** (CTranslate2 with EuroLLM, MADLAD-400, NLLB-200 or Opus-MT):
+  [`processors/ct2_translator.py`](https://github.com/ufal/atrium-translator/blob/research/processors/ct2_translator.py), [`requirements-ct2.txt`](https://github.com/ufal/atrium-translator/blob/research/requirements-ct2.txt),
+  the `CT2_*` settings and a [sample run](https://github.com/ufal/atrium-translator/tree/research/data_samples/ct2_translated_files/xml).
+- **The backend bake-off** (#4): [`eval/bakeoff.py`](https://github.com/ufal/atrium-translator/blob/research/eval/bakeoff.py), its
+  [results](https://github.com/ufal/atrium-translator/tree/research/eval/results/issue4_bakeoff_2610) and the [evaluation page](https://github.com/ufal/atrium-translator/blob/research/docs/evaluation/backends.md);
+  [`eval/langid_report.py`](https://github.com/ufal/atrium-translator/blob/research/eval/langid_report.py), a per-block language report on ALTO pages.
+
 ## Documentation
 
 | For                 | To                                                          | Read                                                                                                                                                   |
