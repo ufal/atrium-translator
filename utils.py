@@ -1,5 +1,5 @@
 """
-utils.py – ALTO and metadata XML processing utilities for the ATRIUM translation pipeline.
+utils.py – metadata XML processing utilities for the ATRIUM translation pipeline.
 
 Security note (review finding #2)
 ---------------------------------
@@ -12,11 +12,8 @@ XSD schema documents (an explicit, trusted ``--xsd`` input) are parsed by
 (fetched through urllib, never by libxml2's own network code).
 """
 
-import contextlib
-import difflib
 import logging
 import os
-import sys
 import time
 import urllib.request
 
@@ -105,122 +102,28 @@ def normalize_output_mode(value, *, source="output mode"):
     return candidate
 
 
-class BatchFallbackCounter:
-    """Counts how often page-level batching degraded, and what happened to the segments.
-
-    `_translate_items` sends a whole page's blocks (and separately its lines) as
-    ONE newline-joined request, then reverts to one request per item when the
-    reply does not come back with the same number of lines — or, since the
-    2026-09-26 regression, when any item in it is implausible. The difference is
-    roughly 2 calls per page versus one per block plus one per line — for the
-    79-page sample in `data_samples/`, ~158 calls against ~3288 — and until this
-    counter existed nothing distinguished the two. A run that took twenty minutes
-    and a run that took one looked identical in the logs.
-
-    That matters most for the in-production experiment (#46): "it was slow" is not
-    actionable feedback, "it fell back on 61 of 79 pages because CUBBITT collapsed
-    the newlines" is. The segment counts say what the degenerate-output guard did:
-    how many blocks / line anchors were flagged, how many the end-of-document
-    re-run recovered, and how many were left as source text.
-    """
-
-    __slots__ = (
-        "batched",
-        "fallback_mismatch",
-        "fallback_error",
-        "fallback_implausible",
-        "items_retried",
-        "segments_flagged",
-        "segments_recovered",
-        "segments_untranslated",
-        "anchors_flagged",
-        "anchors_recovered",
-        "anchors_approximated",
-        "blocks_short",
-        "lines_by_own_translation",
-        "lines_untranslated",
-    )
-
-    def __init__(self):
-        for name in self.__slots__:
-            setattr(self, name, 0)
-
-    @property
-    def fallbacks(self) -> int:
-        return self.fallback_mismatch + self.fallback_error + self.fallback_implausible
-
-    @property
-    def needs_attention(self) -> bool:
-        """True when anything other than clean batching happened (→ WARNING summary)."""
-        return bool(
-            self.fallbacks
-            or self.segments_flagged
-            or self.anchors_flagged
-            or self.anchors_approximated
-            or self.blocks_short
-        )
-
-    def as_dict(self) -> dict:
-        data = {name: getattr(self, name) for name in self.__slots__}
-        data["fallbacks"] = self.fallbacks
-        return data
-
-    def summary(self) -> str:
-        total = self.batched + self.fallbacks
-        parts = [
-            f"{self.batched}/{total} batch calls were accepted as sent; "
-            f"{self.fallbacks} fell back to per-item requests "
-            f"({self.fallback_mismatch} line-count mismatch, {self.fallback_error} transport error, "
-            f"{self.fallback_implausible} implausible reply), "
-            f"costing {self.items_retried} extra requests"
-        ]
-        if self.segments_flagged or self.anchors_flagged:
-            parts.append(
-                f"{self.segments_flagged} segment(s) and {self.anchors_flagged} line anchor(s) flagged for the "
-                f"end-of-document re-run, {self.segments_recovered} segment(s) and "
-                f"{self.anchors_recovered} anchor(s) recovered"
-            )
-        if self.segments_untranslated:
-            parts.append(f"{self.segments_untranslated} segment(s) left untranslated (source text kept)")
-        if self.anchors_approximated:
-            parts.append(f"{self.anchors_approximated} line(s) placed by source word count (no usable anchor)")
-        if self.blocks_short:
-            parts.append(
-                f"{self.blocks_short} block(s) came back with fewer words than lines of text (a column or list "
-                f"whose repeated cells were merged): {self.lines_by_own_translation} line(s) took their own line "
-                f"translation, {self.lines_untranslated} kept their source text"
-            )
-        return "; ".join(parts)
-
-
 # ──────────────────────────────────────────────────────────────────────────────
 # Degenerate output: validation, flagging and the end-of-document re-run
 # ──────────────────────────────────────────────────────────────────────────────
 #
 # On 2026-09-26 roughly a third of all LINDAT replies came back as one word
 # repeated up to ~150 times, nondeterministically. Only the line count of a
-# reply was ever checked, so the garbage went into the XML and the CSV, and —
-# through the ALTO line anchors, which are never logged — into the word-to-box
-# alignment of every block on the page. Every translated segment now goes
-# through `degeneration_reason`; one that is still unusable after the backend's
-# own retries is FLAGGED, re-run once the whole document has been processed, and
-# kept as source text if it never recovers. See agent_dev_logs/digests/46.digest.md.
+# reply was ever checked, so the garbage went into the XML and the CSV. Every
+# translated segment now goes through `degeneration_reason`; one that is still
+# unusable after the backend's own retries is FLAGGED, re-run once the whole
+# document has been processed, and kept as source text if it never recovers.
+# See agent_dev_logs/digests/46.digest.md.
 
 #: Per-line status written to the last column of the `_log.csv`.
 STATUS_OK = "ok"
 #: Flagged during processing and recovered by the end-of-document re-run.
 STATUS_RERUN = "rerun"
-#: ALTO only: the line's anchor was unusable, so its words were placed by source
-#: word count instead of by similarity to its own translation — or, with
-#: ``--fast-align``, its block came back with fewer words than lines.
-STATUS_APPROX = "approx_alignment"
 #: Still degenerate after the re-run: the source text was kept, target left empty.
-#: (ALTO: also a line that needed its own line translation and had no usable one.)
 STATUS_UNTRANSLATED = "untranslated"
 #: ``--source_lang auto`` only (translator#52): the segment was identified as a language the
 #: backend cannot translate (``processors.language.Resolution.unsupported``) and was translated
-#: from the fallback language instead, so its target is likely wrong. It outranks ``rerun`` and
-#: ``approx_alignment``; ``untranslated`` outranks it.
+#: from the fallback language instead, so its target is likely wrong. It outranks ``rerun``;
+#: ``untranslated`` outranks it.
 STATUS_UNSUPPORTED_LANG = "unsupported_lang"
 
 
@@ -243,21 +146,7 @@ def _rerun_policy() -> tuple[int, float]:
     return rounds, delay_s
 
 
-def _retrying(translator, attempt):
-    """A context in which *translator* decodes as end-of-document re-run round *attempt*.
-
-    A backend that offers ``retrying(attempt)`` (CT2: a wider beam) enters it, because a
-    deterministic backend asked the same thing again returns the same reply. Round 0, the
-    first request of a segment, and a backend without the method (LINDAT, the LLM API, test
-    doubles) are left as they are. The method is looked up on the class, so a mock does not
-    answer for it.
-    """
-    if attempt and callable(getattr(type(translator), "retrying", None)):
-        return translator.retrying(attempt)
-    return contextlib.nullcontext()
-
-
-def _translate_one(translator, text, src_lang, tgt_lang, attempt=0):
+def _translate_one(translator, text, src_lang, tgt_lang):
     """Translate ONE segment. Returns ``(translation, None)`` or ``(None, reason)``.
 
     ``None`` means the backend could not produce a usable translation: it raised
@@ -265,13 +154,9 @@ def _translate_one(translator, text, src_lang, tgt_lang, attempt=0):
     :func:`degeneration_reason` — which also covers backends and test doubles with
     no guard of their own. Any other exception propagates unchanged: a transport
     failure still skips the whole file, exactly as before.
-
-    *attempt* is 0 for a first request and the round number (1, 2, …) of the
-    end-of-document re-run; see :func:`_retrying`.
     """
     try:
-        with _retrying(translator, attempt):
-            translated = translator.translate(text, src_lang, tgt_lang)
+        translated = translator.translate(text, src_lang, tgt_lang)
     except DegenerateTranslationError as exc:
         return None, str(exc)
     if not isinstance(translated, str):
@@ -280,92 +165,6 @@ def _translate_one(translator, text, src_lang, tgt_lang, attempt=0):
     if reason:
         return None, reason
     return translated, None
-
-
-def _translate_items(translator, texts, lang, tgt_lang, counter):
-    """Translate *texts* as ONE newline-joined request; returns ``(results, failed)``.
-
-    ``results`` has one entry per input (``""`` for blank inputs and for failures);
-    ``failed`` is the set of indices that are still unusable and must be flagged.
-
-    The reply is accepted only if it keeps the line count AND every line is a
-    plausible translation of its own item. One implausible item means the reply's
-    line mapping cannot be trusted — a count-preserving reply can still have one
-    slot swallowing its neighbours' text and the neighbours left blank — so EVERY
-    item is then re-requested on its own, not just the flagged one. Counted in
-    ``counter`` either way.
-    """
-    results = [""] * len(texts)
-    failed: set[int] = set()
-
-    # Filter out empty line/block placeholders to preserve spacing structures
-    valid = [(i, t) for i, t in enumerate(texts) if t and t.strip()]
-    if not valid:
-        return results, failed
-    valid_texts = [t for _, t in valid]
-
-    try:
-        translated_joined = translator.translate("\n".join(valid_texts), lang, tgt_lang)
-        translated_lines = [t.strip() for t in str(translated_joined).split("\n")]
-
-        if len(translated_lines) == len(valid_texts):
-            implausible = [
-                (k, reason)
-                for k, (src, out) in enumerate(zip(valid_texts, translated_lines))
-                if (reason := degeneration_reason(src, out))
-            ]
-            if not implausible:
-                counter.batched += 1
-                for (idx, _), res_line in zip(valid, translated_lines):
-                    results[idx] = res_line
-                return results, failed
-
-            counter.fallback_implausible += 1
-            logger.warning(
-                "Batch reply kept its %d line(s) but %d item(s) are implausible (first: %s); its line "
-                "mapping is not trusted — retrying all %d item(s) individually.",
-                len(translated_lines),
-                len(implausible),
-                implausible[0][1],
-                len(valid_texts),
-            )
-        else:
-            # The model answered, but collapsed or added newlines, so the
-            # reply cannot be mapped back onto the layout. Counted, not
-            # silent: this is the common degradation and it is invisible in
-            # the output — only the wall-clock changes (issue #46).
-            counter.fallback_mismatch += 1
-            logger.debug(
-                "Batch line count %d != %d expected; retrying %d item(s) individually.",
-                len(translated_lines),
-                len(valid_texts),
-                len(valid_texts),
-            )
-    except DegenerateTranslationError as exc:
-        counter.fallback_implausible += 1
-        logger.warning("Batch reply was degenerate (%s); retrying %d item(s) individually.", exc, len(valid_texts))
-    except Exception as exc:
-        # Was `except Exception: pass`. Swallowing the reason is what
-        # made a 20x slowdown indistinguishable from a fast run.
-        counter.fallback_error += 1
-        logger.warning(
-            "Batch translation call failed (%s: %s); retrying %d item(s) individually.",
-            type(exc).__name__,
-            exc,
-            len(valid_texts),
-        )
-
-    # Safe fallback: one request per item. Items that are still unusable are
-    # returned as failed — flagged by the caller, never silently accepted.
-    counter.items_retried += len(valid_texts)
-    for idx, text in valid:
-        translated, reason = _translate_one(translator, text, lang, tgt_lang)
-        if translated is None:
-            failed.add(idx)
-            logger.debug("Flagged for re-run (%s): %.80r", reason, text)
-        else:
-            results[idx] = translated.strip()
-    return results, failed
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -377,7 +176,7 @@ class _SourceLanguages:
     """Per-document source-language resolution for ``--source_lang auto``.
 
     Resolves the language of the WHOLE document once (the context for everything
-    in it), then each block / field under the same policy with its own label as a
+    in it), then each field under the same policy with its own label as a
     hint — see :mod:`processors.language` for the order and for why. With an
     explicit ``--source_lang`` it simply returns that language and detects nothing.
     """
@@ -470,7 +269,8 @@ _SECURE_PARSER = etree.XMLParser(
 # What an XML input is
 # ──────────────────────────────────────────────────────────────────────────────
 
-#: The two kinds of XML the translator reads, decided by the root element (atrium-project#72).
+#: The two kinds of XML the root element tells apart (atrium-project#72). The translator reads
+#: metadata records only; an ALTO file is refused (full-text translation is not a pipeline step).
 XML_KIND_ALTO = "alto"
 XML_KIND_METADATA = "metadata"
 
@@ -480,10 +280,9 @@ def xml_kind(source) -> str:
     ``metadata`` for any other root: an AMČR record, an OAI-PMH envelope, other XML the XPath
     targets apply to. *source* is a path or the bytes of the document.
 
-    The command line and the service decide with this one function when the caller does not say
-    (no ``--alto``/``--xpaths``/``--formats``; no ``is_alto``). The whole document is parsed with
-    the hardened parser, so input that is not well-formed is told apart here, before any
-    translation: ``ValueError``.
+    The command line and the service refuse an ALTO file with this one function. The whole
+    document is parsed with the hardened parser, so input that is not well-formed is told apart
+    here, before any translation: ``ValueError``.
     """
     try:
         if isinstance(source, (bytes, bytearray)):
@@ -771,10 +570,8 @@ def _write_metadata_translation(elem, translated, src_lang, tgt_lang, output_mod
 def _rerun_flagged_metadata(flagged, translator, tgt_lang, output_mode, log_doc_id) -> int:
     """End-of-document re-run of metadata fields flagged as degenerate.
 
-    Same policy as the ALTO path (:func:`_rerun_flagged_alto`): after the whole
-    record has been processed, wait ``TRANSLATION_RERUN_DELAY_S`` and re-request
-    each flagged field on its own, for ``TRANSLATION_RERUN_ROUNDS`` rounds (decoded
-    differently in each, where the backend can: :func:`_retrying`). A
+    After the whole record has been processed, wait ``TRANSLATION_RERUN_DELAY_S`` and
+    re-request each flagged field on its own, for ``TRANSLATION_RERUN_ROUNDS`` rounds. A
     recovered field is written as usual and logged ``rerun``; a field that never
     recovers keeps its source text — replace mode leaves it as it was, append mode
     adds no sibling — and is logged ``untranslated`` with an empty target.
@@ -790,14 +587,14 @@ def _rerun_flagged_metadata(flagged, translator, tgt_lang, output_mode, log_doc_
     )
     appended = 0
     recovered = 0
-    for attempt in range(1, rounds + 1):
+    for _round in range(rounds):
         todo = [item for item in flagged if not item.get("done")]
         if not todo:
             break
         if delay_s > 0:
             time.sleep(delay_s)
         for item in todo:
-            translated, reason = _translate_one(translator, item["text"], item["lang"], tgt_lang, attempt)
+            translated, reason = _translate_one(translator, item["text"], item["lang"], tgt_lang)
             if translated is None:
                 item["reason"] = reason
                 continue
@@ -1016,896 +813,4 @@ def process_metadata_xml(
         logger.error(
             "%s: failed to process metadata XML '%s': %s", doc_id or canonical_doc_id(input_path), input_path, e
         )
-        raise
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# ALTO XML processing Helpers
-# ──────────────────────────────────────────────────────────────────────────────
-
-
-def _align_tokens_to_lines(block_text, line_translations, source_line_texts=None):
-    """
-    Partitions the high-quality block translation into buckets corresponding
-    to physical XML lines, using the lower-quality line translations as anchors.
-
-    Called WITHOUT *source_line_texts* this is the original anchor-trusting
-    aligner, kept byte-for-byte for existing callers: an empty anchor gets an
-    empty bucket, and the final line absorbs the remainder.
-
-    Called WITH the source line texts (what ``process_alto_xml`` does) it cannot be
-    steered by a bad anchor — see :func:`_align_block`.
-    """
-    if source_line_texts is not None:
-        return _align_block(block_text, line_translations, source_line_texts)[0]
-
-    block_tokens = block_text.split() if block_text else []
-    if not block_tokens:
-        return [[] for _ in line_translations]
-    if len(line_translations) <= 1:
-        return [block_tokens]
-
-    assigned_buckets = []
-    remaining_tokens = block_tokens
-
-    for line_tgt in line_translations[:-1]:
-        line_tokens = line_tgt.split() if line_tgt else []
-        expected_len = len(line_tokens)
-
-        # If the original line had no text, assign 0 tokens
-        if expected_len == 0 or not remaining_tokens:
-            assigned_buckets.append([])
-            continue
-
-        # Define a sliding window search range (+/- 50% of expected words)
-        min_idx = max(0, int(expected_len * 0.5) - 1)
-        max_idx = min(len(remaining_tokens), int(expected_len * 1.5) + 2)
-
-        best_idx = 0
-        best_ratio = -1.0
-
-        # Find the split point that maximizes similarity to the line translation anchor
-        for split_idx in range(min_idx, max_idx + 1):
-            candidate_str = " ".join(remaining_tokens[:split_idx])
-            ratio = difflib.SequenceMatcher(None, candidate_str, line_tgt).ratio()
-
-            if ratio > best_ratio:
-                best_ratio = ratio
-                best_idx = split_idx
-
-        assigned_buckets.append(remaining_tokens[:best_idx])
-        remaining_tokens = remaining_tokens[best_idx:]
-
-    # The final line gets whatever tokens are left over
-    assigned_buckets.append(remaining_tokens)
-    return assigned_buckets
-
-
-def _usable_anchor(source_line, anchor) -> bool:
-    """A line anchor may be used only if it is a plausible translation of its OWN source line."""
-    return bool(anchor and anchor.strip()) and degeneration_reason(source_line, anchor) is None
-
-
-def _best_anchor_split(remaining, anchor, lo, hi):
-    """Split index in ``[lo, hi]`` whose prefix of *remaining* best matches *anchor*.
-
-    The ±50 % window around the anchor's word count and the ``difflib`` ratio are
-    the original aligner's; *lo* / *hi* are the guard rails the caller adds.
-    """
-    expected_len = len(anchor.split())
-    min_idx = max(lo, int(expected_len * 0.5) - 1)
-    max_idx = min(hi, int(expected_len * 1.5) + 2)
-    if min_idx > max_idx:
-        min_idx = max_idx
-    best_idx, best_ratio = min_idx, -1.0
-    for split_idx in range(min_idx, max_idx + 1):
-        ratio = difflib.SequenceMatcher(None, " ".join(remaining[:split_idx]), anchor).ratio()
-        if ratio > best_ratio:
-            best_ratio, best_idx = ratio, split_idx
-    return best_idx
-
-
-def _align_block(block_text, line_translations, source_line_texts):
-    """Source-aware line alignment. Returns ``(buckets, approximated_line_indices)``.
-
-    This is what went wrong on the 2026-09-26 samples: the Pass-2 line anchors
-    are one batched request per page, a degenerate or shifted reply fills some
-    anchor slots with 50+ words and leaves others empty, and the anchor-trusting
-    aligner turned that into lines holding 71 words next to lines holding none.
-    Anchors are never written anywhere, so none of it was visible in the CSV.
-
-    Here every anchor is checked against its OWN source line before it is used:
-
-    * a line with no source text gets an empty bucket (unchanged invariant);
-    * a *usable* anchor (non-empty, and not degenerate relative to its source
-      line per :func:`processors.quality.degeneration_reason`) drives the
-      original ``difflib`` window search;
-    * an unusable anchor is replaced by a proportional share of the REMAINING
-      tokens by the REMAINING source word counts — so an error cannot accumulate
-      down the block — and the line is reported as approximated;
-    * no line with source text is starved while tokens remain: each takes at
-      least one, and none may take the tokens every later text line needs;
-    * the last line WITH source text receives the remainder, so every token is
-      kept, in order, on a line that has ``String`` elements to hold it.
-    """
-    source_line_texts = list(source_line_texts)
-    n = len(source_line_texts)
-    block_tokens = block_text.split() if block_text else []
-    if not block_tokens:
-        return [[] for _ in range(n)], set()
-    if n <= 1:
-        return [block_tokens], set()
-
-    src_counts = [len(text.split()) if text else 0 for text in source_line_texts]
-    anchors = list(line_translations or []) + [""] * n
-    text_lines = [i for i, count in enumerate(src_counts) if count]
-    if not text_lines:
-        return [[] for _ in range(n - 1)] + [block_tokens], set()
-    last_text_line = text_lines[-1]
-
-    approximated = (
-        {i for i in text_lines if not _usable_anchor(source_line_texts[i], anchors[i])}
-        if len(text_lines) > 1
-        else set()
-    )
-
-    buckets = [[] for _ in range(n)]
-    remaining = block_tokens
-    for i in text_lines[:-1]:
-        if not remaining:
-            break
-        later_text_lines = sum(1 for j in text_lines if j > i)
-        hi = max(1, len(remaining) - later_text_lines)
-        if i in approximated:
-            share = len(remaining) * src_counts[i] / sum(src_counts[j] for j in text_lines if j >= i)
-            take = min(hi, max(1, round(share)))
-        else:
-            take = _best_anchor_split(remaining, anchors[i], 1, hi)
-        buckets[i] = remaining[:take]
-        remaining = remaining[take:]
-    buckets[last_text_line] = remaining
-    return buckets, approximated
-
-
-def _block_is_starved(block_text, source_line_texts) -> bool:
-    """True when the block translation has fewer words than the block has lines of text.
-
-    Such a block cannot be split without leaving lines empty — and, since a split
-    can only cut the translation, never insert into it, every line after the first
-    missing word shows its neighbour's text. It is what a table column does: on the
-    2026-09-26 ALTO sample (page 76) a 42-line column of numbers came back as 39
-    numbers (``…76 69 76 56 57 56 56…`` → ``…76 69 56 57 56…``), so 14 lines held the
-    wrong number and the last three none, all logged ``ok``. Prose never gets here:
-    its lines hold many words each. :func:`_align_block` guarantees every line of
-    text at least one word whenever this is False.
-    """
-    text_lines = sum(1 for text in source_line_texts if text and text.split())
-    block_words = len(block_text.split()) if block_text else 0
-    return text_lines > 1 and block_words < text_lines
-
-
-def _line_by_line_buckets(line_translations, source_line_texts):
-    """One bucket per line from the line's OWN translation. Returns ``(buckets, unusable)``.
-
-    Used for a block :func:`_block_is_starved` rejects: each line of a column is one
-    cell, and its own translation (the Pass-2 anchor, ``76`` → ``76``) is exactly
-    what belongs on it. A line with source text whose translation is unusable
-    (empty or degenerate for its source line) gets an empty bucket and its index in
-    *unusable* — the caller keeps its source text. Lines without text stay empty.
-    """
-    sources = list(source_line_texts)
-    anchors = list(line_translations or []) + [""] * len(sources)
-    buckets, unusable = [], set()
-    for i, source in enumerate(sources):
-        if not (source and source.split()):
-            buckets.append([])
-        elif _usable_anchor(source, anchors[i]):
-            buckets.append(anchors[i].split())
-        else:
-            buckets.append([])
-            unusable.add(i)
-    return buckets, unusable
-
-
-def _align_tokens_proportional(block_text, source_line_texts):
-    """
-    Anchor-free alternative to :func:`_align_tokens_to_lines` (review finding #4).
-
-    Distributes the Pass-1 block tokens across physical lines in proportion to
-    each line's *source* word count, so no per-line translation API call is
-    needed. Honours the same invariants the reconstruction relies on:
-      * token conservation (no token lost, reordered, or duplicated);
-      * one bucket per line;
-      * empty source line → empty bucket;
-      * the final line absorbs the remainder.
-
-    Used only when ``process_alto_xml(..., line_anchors=False)`` (the ``--fast-align``
-    CLI flag). The default path uses the anchor-guided :func:`_align_block`, which
-    falls back to this same proportional rule line by line whenever an anchor
-    cannot be trusted.
-    """
-    block_tokens = block_text.split() if block_text else []
-    if not block_tokens:
-        return [[] for _ in source_line_texts]
-    if len(source_line_texts) <= 1:
-        return [block_tokens]
-
-    counts = [len(t.split()) if t else 0 for t in source_line_texts]
-    total = sum(counts)
-
-    # No source words anywhere: dump everything into the last line.
-    if total == 0:
-        return [[] for _ in source_line_texts[:-1]] + [block_tokens]
-
-    buckets = []
-    remaining = block_tokens
-    for cnt in counts[:-1]:
-        if cnt == 0 or not remaining:
-            buckets.append([])
-            continue
-        take = round(len(block_tokens) * cnt / total)
-        take = max(0, min(take, len(remaining)))
-        buckets.append(remaining[:take])
-        remaining = remaining[take:]
-    buckets.append(remaining)  # final line takes the remainder
-    return buckets
-
-
-def _distribute_tokens(num_strings, tokens):
-    """Spread one line's bucket over its ``String`` elements — the greedy 1:1 rule.
-
-    Each ``String`` but the last takes one token (``""`` once the bucket runs
-    out); the last takes whatever is left, so no token is dropped. Returns one
-    value per ``String``. The same values go into ``CONTENT`` (replace) or into a
-    translation ``ALTERNATIVE`` (append), so both modes place words identically.
-    """
-    values = []
-    for i in range(num_strings):
-        if i < num_strings - 1:
-            values.append(tokens[i] if i < len(tokens) else "")
-        else:
-            values.append(" ".join(tokens[i:]))
-    return values
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# ALTO XML processing
-# ──────────────────────────────────────────────────────────────────────────────
-
-#: ``PURPOSE`` of the ``<ALTERNATIVE>`` that carries a ``String``'s translation in
-#: append mode. ALTO (2.1+) defines ``ALTERNATIVE`` as "any alternative for the
-#: word" with a free-text ``PURPOSE``; there is no language attribute on it, so
-#: the target language travels in the purpose string.
-ALTO_TRANSLATION_PURPOSE = "translation:{lang}"
-
-# Attributes ALTO uses for a language label: ``LANG`` (TextBlock/TextLine/String
-# in ALTO 2+), and the older ``language`` on TextBlock.
-_ALTO_LANG_ATTRS = ("LANG", "language")
-
-
-def _alto_localname(elem):
-    # `.iter()` also yields comments/PIs, whose `.tag` is a callable that
-    # etree.QName rejects — real scanner ALTO routinely carries comments.
-    return etree.QName(elem).localname if isinstance(elem.tag, str) else None
-
-
-def _translation_purpose(tgt_lang):
-    return ALTO_TRANSLATION_PURPOSE.format(lang=tgt_lang)
-
-
-def _alto_language_label(block):
-    """The block's existing language label (``LANG``, or ALTO 3's ``language``), if any."""
-    for attr in _ALTO_LANG_ATTRS:
-        value = block.get(attr)
-        if value:
-            return value
-    return None
-
-
-def _alto_document_text(root, limit=None) -> str:
-    """The document's ``String/@CONTENT`` words in reading order, up to *limit* characters.
-
-    *limit* defaults to the effective LANG_ID_DOCUMENT_CHARS; a document with more text
-    than that is recorded as sampled (``limits_applied``, atrium-project#53).
-    """
-    if limit is None:
-        limit = LANG_ID_DOCUMENT_CHARS.get()
-    words, size = [], 0
-    cut = False
-    for elem in root.iter():
-        if _alto_localname(elem) != "String":
-            continue
-        content = elem.get("CONTENT")
-        if not content:
-            continue
-        if size >= limit:
-            cut = True  # there is more text than the window takes
-            break
-        words.append(content)
-        size += len(content) + 1
-    if cut:
-        note(
-            LANG_ID_DOCUMENT_CHARS,
-            "sampled",
-            1,
-            f"the document's source language was decided on its first {limit} characters",
-        )
-    return " ".join(words)
-
-
-def _block_has_translation(block, tgt_lang) -> bool:
-    """True when an append-mode pass already put a *tgt_lang* translation in *block*."""
-    purpose = _translation_purpose(tgt_lang)
-    return any(_alto_localname(elem) == "ALTERNATIVE" and elem.get("PURPOSE") == purpose for elem in block.iter())
-
-
-def _set_translation_alternative(string_elem, value, tgt_lang) -> bool:
-    """Append mode: put *value* in the String's translation ``ALTERNATIVE``.
-
-    ``CONTENT`` is never touched. At most one translation alternative per target
-    language exists afterwards (a re-run replaces it rather than stacking a
-    second). Schema order inside ``String`` is ``Shape?, ALTERNATIVE*, Glyph*``, so
-    the new element goes after any ``Shape`` / existing ``ALTERNATIVE`` and before
-    any ``Glyph``. An empty *value* writes nothing. Returns whether one was written.
-    """
-    purpose = _translation_purpose(tgt_lang)
-    existing = [
-        child for child in string_elem if _alto_localname(child) == "ALTERNATIVE" and child.get("PURPOSE") == purpose
-    ]
-    for extra in existing[1:]:
-        string_elem.remove(extra)
-    if not value:
-        if existing:
-            string_elem.remove(existing[0])
-        return False
-    if existing:
-        existing[0].text = value
-        return True
-
-    namespace = etree.QName(string_elem).namespace
-    tag = f"{{{namespace}}}ALTERNATIVE" if namespace else "ALTERNATIVE"
-    # SubElement inherits the parent's namespace map, so the element serialises
-    # in the document's default namespace instead of growing an `ns0:` prefix.
-    alternative = etree.SubElement(string_elem, tag)
-    alternative.set("PURPOSE", purpose)
-    alternative.text = value
-    position = 0
-    for index, child in enumerate(string_elem):
-        if child is alternative:
-            break
-        if _alto_localname(child) in ("Shape", "ALTERNATIVE"):
-            position = index + 1
-    string_elem.insert(position, alternative)
-    return True
-
-
-def _relabel_translated_block(block, tgt_lang) -> int:
-    """Replace mode: move EXISTING language labels in *block* to *tgt_lang*.
-
-    Scanner ALTO arrives labelled — the shipped ABBYY sample carries
-    ``TextBlock LANG="cs"`` (and ``"sk"``) on every block — and replace mode used to
-    leave that label on English text, so the output asserted Czech about English.
-    Only labels that already exist are changed; none is added, so an unlabelled
-    input stays unlabelled exactly as before.
-    """
-    if not tgt_lang:
-        return 0
-    touched = 0
-    for elem in block.iter():
-        if not isinstance(elem.tag, str):
-            continue
-        for attr in _ALTO_LANG_ATTRS:
-            current = elem.get(attr)
-            if current is not None and current != tgt_lang:
-                elem.set(attr, tgt_lang)
-                touched += 1
-    return touched
-
-
-def _label_source_block(block, src_lang) -> bool:
-    """Append mode: make sure the block states the language its ``CONTENT`` is in.
-
-    The ``CONTENT`` stays in the source language, so that is the block's language.
-    Labels already present are left alone; a missing one is added when the source
-    language is actually known (not ``auto``). The translation half is labelled by
-    its ``ALTERNATIVE``'s ``PURPOSE``, so both halves are self-describing — the
-    ALTO counterpart of the metadata pair ``xml:lang="cs"`` / ``xml:lang="en"``.
-    """
-    if not src_lang or src_lang == "auto":
-        return False
-    if any(block.get(attr) is not None for attr in _ALTO_LANG_ATTRS):
-        return False
-    block.set("LANG", src_lang)
-    return True
-
-
-def _request_block_anchors(bdata, translator, tgt_lang, counter):
-    """Pass-2 anchors for ONE block (used when a block is recovered by the re-run)."""
-    lines_data = bdata["lines_data"]
-    if sum(1 for ld in lines_data if ld["orig_text"]) < 2:
-        return
-    results, failed = _translate_items(
-        translator, [ld["orig_text"] for ld in lines_data], bdata["actual_src_lang"], tgt_lang, counter
-    )
-    for k, (ld, tgt) in enumerate(zip(lines_data, results)):
-        ld["line_tgt"] = tgt
-        ld["anchor_failed"] = k in failed
-
-
-def _rerun_flagged_alto(pending, translator, tgt_lang, line_anchors, counter, log_doc_id):
-    """End-of-document re-run of every block and line anchor flagged during processing.
-
-    The failure it exists for is transient — the same request that looped on
-    ``"pravidla"`` succeeds minutes later — so the flagged segments are retried
-    after the whole document has been processed, after a cool-down, one segment
-    per request (``TRANSLATION_RERUN_ROUNDS`` rounds, ``TRANSLATION_RERUN_DELAY_S``
-    before each). A recovered block also gets its line anchors. Whatever is still
-    failing afterwards is left for the caller to keep as source. A backend that decodes
-    deterministically (CT2) is asked to decode differently in each round, see
-    :func:`_retrying`.
-    """
-    rounds, delay_s = _rerun_policy()
-    flagged_blocks = [b for b in pending if b["block_failed"]]
-    flagged_anchors = [ld for b in pending if not b["block_failed"] for ld in b["lines_data"] if ld["anchor_failed"]]
-    counter.segments_flagged += len(flagged_blocks)
-    counter.anchors_flagged += len(flagged_anchors)
-    logger.warning(
-        "%s: %d block(s) and %d line anchor(s) were flagged during processing; re-running them "
-        "(%d round(s), %.1f s cool-down).",
-        log_doc_id,
-        len(flagged_blocks),
-        len(flagged_anchors),
-        rounds,
-        delay_s,
-    )
-
-    for attempt in range(1, rounds + 1):
-        todo_blocks = [b for b in pending if b["block_failed"]]
-        todo_anchors = [
-            (b, ld) for b in pending if not b["block_failed"] for ld in b["lines_data"] if ld["anchor_failed"]
-        ]
-        if not todo_blocks and not todo_anchors:
-            break
-        if delay_s > 0:
-            time.sleep(delay_s)
-
-        for bdata in todo_blocks:
-            translated, _reason = _translate_one(
-                translator, bdata["block_text"], bdata["actual_src_lang"], tgt_lang, attempt
-            )
-            if translated is None:
-                continue
-            bdata["block_tgt"] = translated.strip()
-            bdata["block_failed"] = False
-            bdata["block_rerun"] = True
-            counter.segments_recovered += 1
-            if line_anchors:
-                _request_block_anchors(bdata, translator, tgt_lang, counter)
-
-        for bdata, ld in todo_anchors:
-            translated, _reason = _translate_one(
-                translator, ld["orig_text"], bdata["actual_src_lang"], tgt_lang, attempt
-            )
-            if translated is None:
-                continue
-            ld["line_tgt"] = translated.strip()
-            ld["anchor_failed"] = False
-            ld["anchor_rerun"] = True
-            counter.anchors_recovered += 1
-
-    for bdata in pending:
-        if bdata["block_failed"]:
-            counter.segments_untranslated += 1
-            logger.warning(
-                "%s: page %s block %s is still degenerate after the re-run; its source text is kept "
-                "and its lines are flagged 'untranslated' in the CSV log: %.80r",
-                log_doc_id,
-                bdata["page_idx"],
-                bdata["block_idx"],
-                bdata["block_text"],
-            )
-
-
-def _note_lines_kept_as_source(count: int) -> None:
-    """ALTO lines left in the source language: the note raises ContentLimitError, and the job
-    fails (D13, atrium-project#84). The limit is TRANSLATION_RERUN_ROUNDS: the last chance a
-    flagged segment had.
-    """
-    note(
-        TRANSLATION_RERUN_ROUNDS,
-        "skipped",
-        count,
-        "line(s) still degenerate after the backend's retries and the re-run kept their source text",
-    )
-
-
-def _note_lines_approximated(count: int) -> None:
-    """ALTO lines whose words could only be placed approximately while exact placement was asked
-    for: the note raises ContentLimitError, and the job fails (D13, atrium-project#84). The limit
-    is TRANSLATION_RERUN_ROUNDS, as for the lines kept in the source language: the re-run was the
-    last chance their own translations had. With ``--fast-align`` approximate placement is the
-    chosen method, and the lines are only marked ``approx_alignment`` in the CSV log.
-    """
-    note(
-        TRANSLATION_RERUN_ROUNDS,
-        "skipped",
-        count,
-        "line(s) whose own translation could not anchor their words after the re-run; their words "
-        "could only be placed approximately (choose --fast-align for approximate placement)",
-    )
-
-
-def _finalize_alto_block(bdata, output_mode, tgt_lang, line_anchors, counter) -> int:
-    """Write one block's translation into its Strings; set each line's CSV text/status.
-
-    Returns how many translation ``ALTERNATIVE`` elements were written (append).
-    """
-    lines_data = bdata["lines_data"]
-    if bdata["block_failed"]:
-        # Never recovered: the Strings keep their source text and geometry, and the
-        # CSV says so instead of carrying garbage or a silent blank.
-        for ld in lines_data:
-            ld["trans_line_text"] = ""
-            ld["status"] = STATUS_UNTRANSLATED if ld["orig_text"] else STATUS_OK
-        _note_lines_kept_as_source(sum(1 for ld in lines_data if ld["orig_text"]))
-        return 0
-
-    source_texts = [ld["orig_text"] for ld in lines_data]
-    line_translations = [ld.get("line_tgt", "") for ld in lines_data]
-    kept_source: set[int] = set()
-    if _block_is_starved(bdata["block_tgt"], source_texts):
-        # Fewer words than lines (a column whose repeated cells were merged): any split
-        # shifts the cells and leaves the last lines empty. Each line takes its own line
-        # translation instead; without one (--fast-align, or unusable) it is flagged.
-        counter.blocks_short += 1
-        if line_anchors:
-            buckets, kept_source = _line_by_line_buckets(line_translations, source_texts)
-            approximated = set()
-            counter.lines_by_own_translation += sum(1 for i, t in enumerate(source_texts) if t and i not in kept_source)
-            counter.lines_untranslated += len(kept_source)
-        else:
-            buckets = _align_tokens_proportional(bdata["block_tgt"], source_texts)
-            approximated = {i for i, text in enumerate(source_texts) if text}
-        logger.info(
-            "page %s block %s: the translation has %d word(s) for %d line(s) of text; %s.",
-            bdata["page_idx"],
-            bdata["block_idx"],
-            len(bdata["block_tgt"].split()),
-            sum(1 for text in source_texts if text),
-            "each line takes its own line translation"
-            if line_anchors
-            else "its lines are flagged approx_alignment (no line translations with --fast-align)",
-        )
-    elif line_anchors:
-        buckets, approximated = _align_block(bdata["block_tgt"], line_translations, source_texts)
-    else:
-        buckets, approximated = _align_tokens_proportional(bdata["block_tgt"], source_texts), set()
-    # Backstop: a line with source text never ends up empty AND "ok".
-    approximated |= {
-        i for i, (text, tokens) in enumerate(zip(source_texts, buckets)) if text and not tokens and i not in kept_source
-    }
-    counter.anchors_approximated += len(approximated)
-    if line_anchors and approximated:
-        # Exact placement was asked for (no --fast-align), and these lines' own translations could
-        # not anchor their words even after the re-run: their words would only be spread by word
-        # count. The job fails (D13, atrium-project#84) instead of writing approximated lines.
-        _note_lines_approximated(len(approximated))
-
-    written = 0
-    for index, (ld, tokens) in enumerate(zip(lines_data, buckets)):
-        if index in kept_source:
-            # Its Strings are left alone — the source CONTENT stays, append adds no
-            # ALTERNATIVE — and the CSV says so instead of carrying a silent blank.
-            ld["trans_line_text"] = ""
-            ld["status"] = STATUS_UNTRANSLATED
-            _note_lines_kept_as_source(1)
-            continue
-        strings = ld["strings"]
-        if strings:
-            for string_elem, value in zip(strings, _distribute_tokens(len(strings), tokens)):
-                if output_mode == OUTPUT_MODE_APPEND:
-                    written += _set_translation_alternative(string_elem, value, tgt_lang)
-                else:
-                    string_elem.set("CONTENT", value)
-            ld["trans_line_text"] = " ".join(tokens)
-
-        if not ld["orig_text"]:
-            ld["status"] = STATUS_OK
-        elif index in approximated:
-            ld["status"] = STATUS_APPROX
-        elif bdata["block_rerun"] or ld.get("anchor_rerun"):
-            ld["status"] = STATUS_RERUN
-        else:
-            ld["status"] = STATUS_OK
-
-    if output_mode == OUTPUT_MODE_APPEND:
-        _label_source_block(bdata["block"], bdata["actual_src_lang"])
-    else:
-        _relabel_translated_block(bdata["block"], tgt_lang)
-    return written
-
-
-def process_alto_xml(
-    input_path,
-    output_path,
-    translator,
-    src_lang,
-    tgt_lang,
-    csv_writer=None,
-    identifier=None,
-    line_anchors=True,
-    facts=None,
-    backend=None,
-    doc_id=None,
-    output_mode=DEFAULT_OUTPUT_MODE,
-    lang_policy=None,
-):
-    """
-    Translate an ALTO XML document (dual-pass reconstruction).
-
-    Implements Page-Level Batching (Issue #16): Pools block and line translation
-    requests per page to eliminate heavy API call overhead, falling back to
-    1-by-1 processing if the NMT model modifies layout boundaries — or, since the
-    2026-09-26 regression, if any item of a batched reply is implausible.
-
-    *doc_id* is the caller's canonical doc_id for this document, used verbatim as the CSV
-    log's ``file`` column; see the metadata-path twin for why it is passed in (D3).
-
-    VALIDATION, FLAGGING AND RE-RUN (issue #46 follow-up). No reply is trusted on
-    its line count alone. Every batched item — block translations and line anchors
-    alike — is checked against its own source with
-    :func:`processors.quality.degeneration_reason`; one implausible item means the
-    batch's line mapping is not trusted and every item is re-requested on its own.
-    A block or anchor that is STILL unusable is flagged, and all flagged segments
-    are re-run once the whole document has been processed (see
-    :func:`_rerun_flagged_alto`). A block that never recovers keeps its source text
-    — it is never blanked and never filled with garbage. Line anchors are judged
-    against their source lines before they may steer the alignment
-    (:func:`_align_block`). The CSV log is written once, in document order, with a
-    ``status`` per line: ``ok``, ``rerun``, ``approx_alignment`` or ``untranslated``.
-
-    OUTPUT MODE (issue #46).
-
-    * ``replace`` writes the aligned tokens into ``String/@CONTENT``, and moves any
-      language label the block already carries (ABBYY writes ``LANG="cs"``) to the
-      target language.
-    * ``append`` keeps ``CONTENT`` — the source text and its geometry stay exactly
-      as scanned — and adds the same aligned tokens as
-      ``<ALTERNATIVE PURPOSE="translation:<tgt>">`` inside each ``String``: ALTO's own
-      element for "an alternative for the word". The block keeps (or gains) its
-      source-language label. The ``String`` inventory is 1:1 with the source in both
-      modes, and a second append pass skips blocks that already carry a translation.
-
-    The per-``String`` split is still a distribution of ONE block translation over
-    the scanned boxes, not a word-by-word translation — the ``ALTERNATIVE`` says what
-    English landed on that box, which is exactly what replace mode writes into it.
-    """
-    output_mode = normalize_output_mode(output_mode)
-    counter = BatchFallbackCounter()
-    try:
-        # D3: one doc_id per document, supplied by the caller (main.py) or derived through
-        # the shared canonical_doc_id() — never hand-rolled here. See process_metadata_xml.
-        log_doc_id = doc_id or canonical_doc_id(input_path)
-
-        tree = etree.parse(str(input_path), parser=_SECURE_PARSER)
-        root = tree.getroot()
-
-        nsmap = root.nsmap
-        ns = {"alto": nsmap[None]} if None in nsmap else nsmap
-        use_ns = "alto" in ns
-
-        pages = root.xpath("//alto:Page", namespaces=ns) if use_ns else root.xpath("//Page")
-        total_pages = len(pages)
-
-        # With --source_lang auto the document's language is resolved once, up front,
-        # from its text; a block too short or too ambiguous to judge on its own — or
-        # one FastText assigns a language the backend cannot translate — inherits it
-        # (after its own LANG label). See processors/language.py.
-        languages = _SourceLanguages(
-            src_lang,
-            identifier,
-            translator,
-            tgt_lang,
-            lang_policy,
-            _alto_document_text(root) if src_lang == "auto" else "",
-        )
-
-        # Every translatable block in document order (the CSV is written from this),
-        # and the ones flagged for the end-of-document re-run.
-        document_blocks = []
-        pending = []
-        skipped_existing = 0
-        alternatives_written = 0
-
-        for page_idx, page in enumerate(pages, 1):
-            text_blocks = page.xpath(".//alto:TextBlock", namespaces=ns) if use_ns else page.xpath(".//TextBlock")
-            page_lines = page.xpath(".//alto:TextLine", namespaces=ns) if use_ns else page.xpath(".//TextLine")
-
-            num_blocks = len(text_blocks)
-            num_lines = len(page_lines)
-
-            print(f"[INFO] Page {page_idx}/{total_pages} - Found {num_blocks} text blocks and {num_lines} text lines.")
-
-            # ──────────────────────────────────────────────────────────────────
-            # PHASE 1: Gather original line structures and block text
-            # ──────────────────────────────────────────────────────────────────
-            page_blocks_data = []
-            for block_idx, block in enumerate(text_blocks, 1):
-                # Append is idempotent: a block that already carries a translation
-                # ALTERNATIVE for this target is not sent to the backend again.
-                if output_mode == OUTPUT_MODE_APPEND and _block_has_translation(block, tgt_lang):
-                    skipped_existing += 1
-                    continue
-
-                lines = block.xpath(".//alto:TextLine", namespaces=ns) if use_ns else block.xpath(".//TextLine")
-
-                all_strings = []
-                lines_data = []
-
-                for line_idx, line in enumerate(lines, 1):
-                    line_id = line.get("ID", str(line_idx))
-                    strings = line.xpath(".//alto:String", namespaces=ns) if use_ns else line.xpath(".//String")
-
-                    orig_line_text = " ".join(s.get("CONTENT", "") for s in strings if s.get("CONTENT")).strip()
-                    lines_data.append(
-                        {
-                            "id": line_id,
-                            "strings": strings,
-                            "orig_text": orig_line_text,
-                            "trans_line_text": "",
-                            "line_tgt": "",
-                            "anchor_failed": False,
-                            "anchor_rerun": False,
-                            "status": STATUS_OK,
-                        }
-                    )
-                    all_strings.extend(strings)
-
-                block_text = " ".join(ld["orig_text"] for ld in lines_data if ld["orig_text"]).strip()
-                if not block_text or not all_strings:
-                    continue
-
-                # The block's own LANG (ABBYY writes one per block) is the hint.
-                resolution = languages.resolve_segment(block_text, hint=_alto_language_label(block))
-                actual_src_lang = resolution.lang
-
-                page_blocks_data.append(
-                    {
-                        "page_idx": page_idx,
-                        "block_idx": block_idx,
-                        "block": block,
-                        "lines_data": lines_data,
-                        "block_text": block_text,
-                        "actual_src_lang": actual_src_lang,
-                        # #52: a language the backend cannot translate, translated from the fallback
-                        "unsupported_lang": resolution.unsupported,
-                        "block_tgt": "",
-                        "block_failed": False,
-                        "block_rerun": False,
-                    }
-                )
-
-            if not page_blocks_data:
-                continue
-            document_blocks.extend(page_blocks_data)
-
-            # ──────────────────────────────────────────────────────────────────
-            # PHASE 2: Page-Level Batch Translation (Grouped by Language)
-            # ──────────────────────────────────────────────────────────────────
-            lang_groups = {}
-            for bdata in page_blocks_data:
-                lang_groups.setdefault(bdata["actual_src_lang"], []).append(bdata)
-
-            for lang, group in lang_groups.items():
-                # Pass 1: Batch translate full blocks
-                translated_blocks, failed_blocks = _translate_items(
-                    translator, [b["block_text"] for b in group], lang, tgt_lang, counter
-                )
-                for k, (bdata, tgt) in enumerate(zip(group, translated_blocks)):
-                    bdata["block_tgt"] = tgt
-                    bdata["block_failed"] = k in failed_blocks
-
-                # Pass 2: Batch translate lines as structural anchors — only where an
-                # anchor can matter: a translated block with at least two text lines.
-                # (A single-line block takes the whole block translation as it is.)
-                if line_anchors:
-                    line_texts = []
-                    line_refs = []
-                    for bdata in group:
-                        if bdata["block_failed"] or sum(1 for ld in bdata["lines_data"] if ld["orig_text"]) < 2:
-                            continue
-                        for ld in bdata["lines_data"]:
-                            line_texts.append(ld["orig_text"])
-                            line_refs.append(ld)
-
-                    translated_lines, failed_lines = _translate_items(translator, line_texts, lang, tgt_lang, counter)
-                    for k, (ld, tgt) in enumerate(zip(line_refs, translated_lines)):
-                        ld["line_tgt"] = tgt
-                        ld["anchor_failed"] = k in failed_lines
-
-            # ──────────────────────────────────────────────────────────────────
-            # PHASE 3: Redistribution — flagged blocks wait for the re-run
-            # ──────────────────────────────────────────────────────────────────
-            for bdata in page_blocks_data:
-                sys.stdout.write(
-                    f"\r[INFO] Page {page_idx}/{total_pages} | Processing block {bdata['block_idx']}/{num_blocks}"
-                )
-                sys.stdout.flush()
-
-                if bdata["block_failed"] or any(ld["anchor_failed"] for ld in bdata["lines_data"]):
-                    pending.append(bdata)
-                    continue
-                alternatives_written += _finalize_alto_block(bdata, output_mode, tgt_lang, line_anchors, counter)
-
-            if num_blocks > 0:
-                print()
-
-        # ──────────────────────────────────────────────────────────────────────
-        # PHASE 4: End-of-document re-run of everything flagged above
-        # ──────────────────────────────────────────────────────────────────────
-        if pending:
-            _rerun_flagged_alto(pending, translator, tgt_lang, line_anchors, counter, log_doc_id)
-            for bdata in pending:
-                alternatives_written += _finalize_alto_block(bdata, output_mode, tgt_lang, line_anchors, counter)
-
-        # The QA log, once, in document order — flagged blocks were finalised late,
-        # so writing per page would have put their rows in the wrong place.
-        if csv_writer:
-            for bdata in document_blocks:
-                for ld in bdata["lines_data"]:
-                    if ld["orig_text"] or ld["trans_line_text"]:
-                        status = ld["status"]
-                        if bdata.get("unsupported_lang") and ld["orig_text"] and status != STATUS_UNTRANSLATED:
-                            status = STATUS_UNSUPPORTED_LANG  # #52: translated from the fallback language
-                        csv_writer.writerow(
-                            [
-                                log_doc_id,
-                                bdata["page_idx"],
-                                ld["id"],
-                                ld["orig_text"],
-                                ld["trans_line_text"],
-                                status,
-                            ]
-                        )
-
-        # Throughput and quality reality, reported once per document. A run that
-        # batched cleanly and one that fell back or re-ran on every page differ by an
-        # order of magnitude in backend calls — this line is where that shows (#46).
-        if counter.needs_attention:
-            logger.warning("%s: %s.", log_doc_id, counter.summary())
-        else:
-            logger.info("%s: %s.", log_doc_id, counter.summary())
-
-        languages.log(log_doc_id, "blocks")
-
-        if output_mode == OUTPUT_MODE_APPEND:
-            logger.info(
-                "%s: append mode kept the source CONTENT and wrote %d translation ALTERNATIVE(s) "
-                "(PURPOSE=%r); %d block(s) already carried one.",
-                log_doc_id,
-                alternatives_written,
-                _translation_purpose(tgt_lang),
-                skipped_existing,
-            )
-
-        # What shaped this translation, for the run's paradata (record schema 2.0 writes nothing
-        # into the record; see the metadata twin above). Batch-vs-fallback telemetry does not go
-        # here: it is reported on the log stream, where an operator running the #46 experiment
-        # reads it.
-        if facts is not None:
-            facts.update(
-                {
-                    "source_lang": src_lang,
-                    "target_lang": tgt_lang,
-                    "backend": backend or "lindat",
-                    "output_mode": output_mode,
-                    **languages.translations_fields(),
-                }
-            )
-
-        tree.write(str(output_path), encoding="utf-8", xml_declaration=True)
-        print(f"[SUCCESS] Saved ALTO translation → {output_path}")
-
-    except Exception as e:
-        print(f"\n[ERROR] Failed to process ALTO XML '{input_path}': {e}")
         raise

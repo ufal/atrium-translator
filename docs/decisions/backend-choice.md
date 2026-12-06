@@ -20,7 +20,7 @@ rank translation quality.
 
 For anyone who asks why LINDAT is the default and what replaces it where LINDAT cannot be used. These are the dated
 decisions of issue [#4](https://github.com/ufal/atrium-translator/issues/4) ("Translation base model to use"), closed
-on 2026-10-21. The evidence is in [evaluation/backends.md](../evaluation/backends.md). The page moved here from
+on 2026-10-21. The evidence is in [evaluation/backends.md](https://github.com/ufal/atrium-translator/blob/research/docs/evaluation/backends.md), on the `research` branch. The page moved here from
 `docs/translation-backends.md` on 2026-10-25 (atrium-project#79).
 
 ## 2026-06: an architecture, not a model
@@ -28,9 +28,9 @@ on 2026-10-21. The evidence is in [evaluation/backends.md](../evaluation/backend
 The repository opened with one question: which base model should translate? A candidate comparison was posted within
 a day. It set CUBBITT, the incumbent, against Cohere Command A, GLM-5.2, MADLAD-400, NLLB-200, Tower+, Opus-MT, the
 commercial APIs and, later, EuroLLM, and scored them on language coverage, licence and cost
-([the survey](../evaluation/backends.md#the-candidate-survey-june-2026)). The answer was an architecture: a pluggable
-`TranslationBackend` interface with `lindat` and `openai_compatible` registered. A CTranslate2 backend serves
-self-hosted models, and its heavy dependencies load only on first use. The choice between models was left to
+([the survey](https://github.com/ufal/atrium-translator/blob/research/docs/evaluation/backends.md#the-candidate-survey-june-2026)). The answer was an architecture: a pluggable
+`TranslationBackend` interface with `lindat` and `openai_compatible` registered. A CTranslate2 backend served
+self-hosted models, its heavy dependencies loaded only on first use. The choice between models was left to
 measurement, the `eval/bakeoff.py` harness, so that CUBBITT stays the default until another backend is shown to do
 better on this material. v0.7.0 called the multi-backend support "finalized in theory (not tested in practice)".
 
@@ -45,11 +45,11 @@ LINDAT used to send any pair it has no model for to `cs-en` without a word. So `
 and `hu→en` translated Hungarian as Czech. Decided: an explicit pair is checked before anything is translated, and
 refused (CLI exit 1, HTTP 422 with `cause` `unsupported_language_pair`), naming what the backend offers. In `auto` mode the
 fallback source language is checked the same way. There is no automatic fallback to another backend
-([The three backends](../how-it-works.md#the-three-backends)).
+([The two backends](../how-it-works.md#the-two-backends)).
 
 ## 2026-10-19: LINDAT stays the default
 
-Decided by the bake-off of 2026-10-19 ([the result](../evaluation/backends.md#the-result-2026-10-19)), within the
+Decided by the bake-off of 2026-10-19 ([the result](https://github.com/ufal/atrium-translator/blob/research/docs/evaluation/backends.md#the-result-2026-10-19)), within the
 pilot's frame of 30 September:
 
 1. **LINDAT (`lindat`) stays the default.** It kept the most glossary terms (229 of 232) and failed no segment. Its
@@ -67,7 +67,7 @@ pilot's frame of 30 September:
 4. **`ct2` with EuroLLM is no longer the recommended fallback.** EuroLLM-9B failed 96 segments (8 %), 89 of them ALTO
    blocks of at most ten characters that the model runs on past. It kept 157 of 230 terms. EuroLLM-1.7B failed 584
    (47 %). The guard turned each failure into an `untranslated` field rather than a wrong one; such a field now fails
-   the job. The backend stays for
+   the job. The backend stayed for
    MADLAD-400, NLLB-200 and Opus-MT, which the pilot does not measure.
 5. **`VOCABULARY_PATH` stays unset by default.** The bake-off has no arm without the vocabulary. It shows that the
    curated list costs nothing (LINDAT and Qwen keep 98 % of its terms), not what it adds. AMČR's `metadata-en` recipe
@@ -76,4 +76,10 @@ pilot's frame of 30 September:
 
 Open after the decision: a bilingual read of the fields where Qwen3.8 and LINDAT differ most, with AMČR, before Qwen
 is offered for `metadata-en`; the FP8 model on two 24 GB cards; and LINDAT's written permission
-([Suggested next steps](../evaluation/backends.md#suggested-next-steps)).
+([Suggested next steps](https://github.com/ufal/atrium-translator/blob/research/docs/evaluation/backends.md#suggested-next-steps)).
+
+## 2026-12: the CTranslate2 backend leaves the tool
+
+The main line carries the production tool only (motyc on atrium-keyword-extract#2). With no deployment using it, the
+`ct2` backend, the bake-off harness, the language-ID report and the evaluation pages moved to the `research` branch
+in 2.1.0-beta. `lindat` and `openai_compatible` stay; the decisions above are unchanged.

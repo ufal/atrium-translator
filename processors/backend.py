@@ -20,18 +20,15 @@ no glossary API.
 A ``get_backend`` factory returns the configured implementation.  The default
 backend is ``"lindat"`` (the existing ``LindatTranslator``), which structurally
 satisfies the Protocol without any behavioural changes to
-``processors/translator.py``.  ``"openai_compatible"`` selects the free/low-cost
-LLM API adapter (``processors/llm_translator.py``), and ``"ct2"`` the CTranslate2
-self-host backend (``processors/ct2_translator.py``).  Registering ``ct2`` costs
-nothing at import time: that module defers ``ctranslate2`` / ``sentencepiece`` to
-the first ``translate`` call, so ``get_backend`` works without them installed.
+``processors/translator.py``.  ``"openai_compatible"`` selects the OpenAI-compatible
+LLM API adapter (``processors/llm_translator.py``).
 
 Beyond the Protocol, ``main.process_single_file`` relies on a small
 compatibility surface every backend must expose: ``vocabulary`` (dict),
 ``reset_protected_count()`` and the ``protected_count`` property, and
 (optionally) ``license_components(vocab_loaded)`` so paradata records the
-components the backend actually exercised.  All three registered backends
-provide all of these.
+components the backend actually exercised.  Both registered backends provide
+all of these.
 
 See ``docs/translation-backends.md`` for the full evaluation of candidate
 backends and integration guidance.
@@ -50,7 +47,7 @@ class TranslationBackend(Protocol):
     """Contract every translation backend must satisfy.
 
     ``translate`` is the single coupling point used by
-    ``utils.process_alto_xml``, ``utils.process_metadata_xml``,
+    ``utils.process_metadata_xml``,
     ``service/api.py``, and ``main.process_single_file``.  ``name`` and
     ``supports_glossary`` are class/instance attributes; ``supported_languages``
     lets the pipeline check language coverage (note: fallback to another backend
@@ -77,17 +74,11 @@ _REGISTRY: dict[str, type] = {}
 def _ensure_registry() -> None:
     if _REGISTRY:
         return
-    from .ct2_translator import CT2Translator
     from .llm_translator import LLMTranslator
     from .translator import LindatTranslator
 
     _REGISTRY["lindat"] = LindatTranslator
     _REGISTRY["openai_compatible"] = LLMTranslator
-    # Phase 3 (issue #4): the CTranslate2 self-host backend. Importing its module
-    # is light — ctranslate2 / sentencepiece load lazily on first translate(),
-    # which raises TranslationError with an install hint when they are absent —
-    # so registering it keeps this module free of heavy dependencies.
-    _REGISTRY["ct2"] = CT2Translator
 
 
 def get_backend(name: str | None = None, **kwargs) -> TranslationBackend:

@@ -47,8 +47,8 @@ the component licences with [para_licenses.py](../../para_licenses.py). Every fi
 | `run_uuid`                          | `urn:uuid:…`, minted when the run starts: the `@id` of the run's `CreateAction`                                                                                                                                                  |
 | `run_agent`                         | the operating organisation's IRI (`ATRIUM_RUN_AGENT`), or empty                                                                                                                                                                  |
 | `action_status`                     | `completed`, or `failed` with `error` when the run exits non-zero: refused, no input, a failed document (a strict XSD failure or a failed download too; in `skipped_files_detail`), content left untranslated, an error          |
-| `inputs`, `outputs`                 | by AMČR distribution name and SHA-512: `metadata` in and `metadata-en` out for a metadata record; `original` in for ALTO (research use, no stored output)                                                                        |
-| `parameters`                        | what shaped the output: `xpaths` (the field list), `detected_kind` per document when the root element decided the mode, and `translations` per document (the language pair, the backend, the output mode, the language detected) |
+| `inputs`, `outputs`                 | by AMČR distribution name and SHA-512: `metadata` in and `metadata-en` out                                                                                                                                                       |
+| `parameters`                        | what shaped the output: `xpaths` (the field list) and `translations` per document (the language pair, the backend, the output mode, the language detected)                                                                       |
 | `components`                        | each component the run used with its own licence or terms, as facts ([licences.md](licences.md)); nothing is combined into one licence                                                                                           |
 | `start_time`, `end_time`            | ISO 8601 UTC timestamps                                                                                                                                                                                                          |
 | `duration_seconds`                  | wall-clock run time                                                                                                                                                                                                              |
@@ -61,8 +61,8 @@ the component licences with [para_licenses.py](../../para_licenses.py). Every fi
 | `skipped_files_detail`              | `{file, reason, timestamp}` for every skipped file                                                                                                                                                                               |
 | `limits`                            | the sampling and splitting notes (`limit`, `effect`, `value`, count, detail): a segment split at `TRANSLATION_CHUNK_CHARS`, a language decided on a sample, a glossary's selection of terms in a prompt                          |
 
-`config` holds the run's settings only (`source_lang`, `target_lang`, `formats`, `mode`: `alto`, `metadata` or
-`detect`, `output_mode`, `translation_backend`, `xsd_url`, `xsd_strict`, `fast_align`, `chunk_limit`), the
+`config` holds the run's settings only (`source_lang`, `target_lang`, `formats`, `output_mode`,
+`translation_backend`, `xsd_url`, `xsd_strict`, `chunk_limit`), the
 language-ID model and the translation endpoint
 actually resolved (`lang_id_model`, `translation_api`), the source-language policy (`default_source_lang`,
 `fasttext_confidence_threshold`, `lang_id_min_letters`, `lang_id_languages`: the languages the backend translates
@@ -103,13 +103,13 @@ Abridged, from a metadata run with LINDAT and the vocabulary:
     { "name": "amcr_vocab",     "license": "CC0" },
     { "name": "teater_data",    "license": "CC0" }
   ],
-  "config": { "mode": "metadata", "translation_backend": "lindat", "vocabulary_protected_terms_total": 102 },
+  "config": { "translation_backend": "lindat", "vocabulary_protected_terms_total": 102 },
   "limits": []
 }
 ```
 
-The records committed in `data_samples/in-place_translated_files/xml/paradata/` and
-`data_samples/in-place_translated_files/alto/paradata/` are paradata 3.0, as a run of this version writes them.
+The records committed in `data_samples/in-place_translated_files/xml/paradata/` are paradata 3.0, made with
+v2.0.1-beta: their `config` still holds `mode` and `fast_align`, which this version no longer writes.
 
 ## The record schema
 

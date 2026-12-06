@@ -3,7 +3,7 @@ eval/lindat_probe.py – Is one LINDAT translation replica answering with garbag
 
 Why this exists (issue #46)
 ---------------------------
-Sequential ALTO runs against the public endpoint showed a very specific pattern: the
+Sequential translation runs against the public endpoint showed a very specific pattern: the
 first request of every batch came back as one Czech word repeated until a length cap
 (``"pravidla pravidla …"``), the byte-identical re-request succeeded, and two runs
 agreed reply for reply — the same inputs failed with the same token counts. The

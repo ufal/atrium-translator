@@ -168,8 +168,8 @@ class TranslateResponse(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    type: str = Field(description="What the upload was translated as: `alto` (ALTO XML) or `metadata` (AMČR XML).")
-    filename: str = Field(description="The translated file's name, e.g. `CTX000000003-1_en.alto.xml`.")
+    type: str = Field(description="What the upload was translated as: always `metadata` (a metadata record).")
+    filename: str = Field(description="The translated file's name, e.g. `C-000000102A_en.xml`.")
     media_type: str = Field(description="The media type of `content`: `application/xml`.")
     content: str = Field(description="The translated XML document, as UTF-8 text.")
     limits_applied: List[LimitNote] = Field(
@@ -416,8 +416,7 @@ def _as_bool(raw, *, default: bool, field: str = "") -> bool:
     """Parse a query-string boolean the way FastAPI parses a form one.
 
     Unset is *default*. A value that is not a boolean is refused with 422, as the same
-    value in the form is: it used to fall back to *default*, so `?is_alto=ture` translated
-    a metadata record as ALTO (atrium-project#72).
+    value in the form is: it used to fall back to *default* (atrium-project#72).
     """
     if raw is None:
         return default
@@ -451,12 +450,6 @@ async def lifespan(app: FastAPI):
     if vocab_path is not None:
         logger.info("Applying the vocabulary %s (%d terms)", vocab_path, models["vocabulary_info"]["terms"])
     models["translator"] = get_backend(backend, vocab_path=str(vocab_path) if vocab_path else None)
-    # A backend with a model to load (ct2) loads it now: a configuration error stops the
-    # service here instead of failing the first request, and /ready below means "loaded".
-    warm = getattr(models["translator"], "warm", None)
-    if callable(warm):
-        logger.info("Loading the %s model", getattr(models["translator"], "name", backend))
-        warm()
     models["identifier"] = LanguageIdentifier()
     # The schema metadata translations are validated against: compiled once, as the CLI's --xsd is.
     models["xsd_schema"], models["xsd_info"] = _resolve_xsd(XSD_PATH)
@@ -637,8 +630,8 @@ async def translate_document(
     file: UploadFile = File(
         ...,
         description=(
-            "The XML to translate, its name ending in `.xml`: an ALTO page, or a metadata record such as AMČR's. Its root "
-            "element decides which, unless `is_alto` is sent."
+            "The metadata record to translate, such as AMČR's, its name ending in `.xml`. An ALTO file is refused "
+            "(422): the translator translates metadata records only."
         ),
     ),
     document_json: UploadFile = File(
@@ -655,46 +648,28 @@ async def translate_document(
     xpaths: Optional[str] = Form(
         None,
         description=(
-            "For a metadata record, required: the fields to translate, one XPath per line (AMČR's list, "
-            "aiscr-webamcr#3570). The service has no default list; a metadata record without one is refused "
-            "(422). Ignored for ALTO."
+            "Required: the fields to translate, one XPath per line (AMČR's list, aiscr-webamcr#3570). The "
+            "service has no default list; a record without one is refused (422)."
         ),
     ),
     # Declared as Form(None) and resolved against the query string below, because
     # callers are genuinely split and both shapes must keep working.
     #
-    # A bare `is_alto: bool = True` on a POST binds from the QUERY STRING only, so
-    # the `data={"is_alto": ...}` this repo's own tests send was silently discarded
-    # and the default won — invisible because every test passed "true", which is
-    # also the default. But other callers (test_translate_real_pipeline_keeps_the_
-    # multi_dot_doc_id) pass `?source_lang=cs` in the query and rely on it being
-    # read. Binding strictly to either source breaks the other half. (issue #46)
+    # A bare `field: bool = True` on a POST binds from the QUERY STRING only, so a
+    # form value the caller sends would be silently discarded and the default would
+    # win. But other callers (test_translate_real_pipeline_keeps_the_multi_dot_doc_id)
+    # pass `?source_lang=cs` in the query and rely on it being read. Binding strictly
+    # to either source breaks the other half. (issue #46)
     source_lang: Optional[str] = Form(
         None, description="The source language, or `auto` (the default) to detect it. Also read from the query."
     ),
     target_lang: Optional[str] = Form(
         None, description="The target language; `en` by default. Also read from the query."
     ),
-    is_alto: Optional[bool] = Form(
-        None,
-        description=(
-            "`true`: ALTO XML; `false`: AMČR metadata XML. Unset (since v1.6.0-beta): the upload's root element "
-            "decides, `alto` or any other. Until then unset meant `true`, so a metadata record sent without it came "
-            "back untranslated. Also read from the query."
-        ),
-    ),
-    fast_align: Optional[bool] = Form(
-        None,
-        description=(
-            "ALTO only: distribute a block's translation over its lines by word counts instead of translating each "
-            "line as an anchor (the command line's --fast-align): far fewer calls, coarser line splits. Default "
-            "false. Also read from the query."
-        ),
-    ),
     xsd_strict: Optional[bool] = Form(
         None,
         description=(
-            "With `XSD_PATH` set, for a metadata record: `true` refuses a translation that does not validate (422), "
+            "With `XSD_PATH` set: `true` refuses a translation that does not validate (422), "
             "`false` returns it with `xsd_valid: false`. Default: the `XSD_STRICT` setting. Also read from the query."
         ),
     ),
@@ -741,10 +716,6 @@ async def translate_document(
     target_lang = normalise_lang_code(target_lang) or target_lang
     _refuse_untranslatable_pair(source_lang, target_lang)
     _refuse_without_language_id(source_lang)
-    if is_alto is None and qp.get("is_alto") is not None:
-        is_alto = _as_bool(qp.get("is_alto"), default=True, field="is_alto")
-    if fast_align is None:
-        fast_align = _as_bool(qp.get("fast_align"), default=False, field="fast_align")
     if xsd_strict is None:
         xsd_strict = _as_bool(qp.get("xsd_strict"), default=_xsd_strict_default(), field="xsd_strict")
     if include_log is None:
@@ -785,32 +756,36 @@ async def translate_document(
     upload_mb = MAX_UPLOAD.get()
     content = await read_upload_bounded(file, upload_mb, "File")
 
-    # Unset is_alto: the root element decides, with the function the command line uses when no
-    # mode flag is given (utils.xml_kind, atrium-project#72). Unset used to mean ALTO, so an AMČR
-    # record sent without the field came back 200 and untranslated.
-    detected_kind = None
-    if is_alto is None:
-        try:
-            detected_kind = xml_kind(content)
-        except ValueError as exc:
-            raise AtriumHTTPError(
-                422,
-                f"The upload is not well-formed XML, so its kind cannot be told: {exc}",
-                reason=None,
-                cause="malformed_xml",
-            ) from exc
-        is_alto = detected_kind == XML_KIND_ALTO
+    # The root element tells an ALTO file from a metadata record, with the function the command
+    # line refuses an ALTO file with (utils.xml_kind, atrium-project#72): the translator translates
+    # metadata records only. Input that is not well-formed is refused here too.
+    try:
+        kind = xml_kind(content)
+    except ValueError as exc:
+        raise AtriumHTTPError(
+            422,
+            f"The upload is not well-formed XML: {exc}",
+            reason=None,
+            cause="malformed_xml",
+        ) from exc
+    if kind == XML_KIND_ALTO:
+        raise AtriumHTTPError(
+            422,
+            "The upload is an ALTO file: the translator translates metadata records only, not full text.",
+            reason=None,
+            cause="alto_not_translated",
+        )
 
-    # Metadata mode with no XPath targets cannot translate anything. It used to
-    # return 200 and an unchanged document, which is the worst possible answer: the
-    # caller has no way to tell a successful no-op from a successful translation.
-    # Refuse explicitly instead (issue #46). The list comes with the request (D34).
+    # A request with no XPath targets cannot translate anything. It used to return 200 and an
+    # unchanged document, which is the worst possible answer: the caller has no way to tell a
+    # successful no-op from a successful translation. Refuse explicitly instead (issue #46). The
+    # list comes with the request (D34).
     xpaths_list = _parse_xpaths(xpaths)
-    if not is_alto and not xpaths_list:
+    if not xpaths_list:
         raise AtriumHTTPError(
             422,
             "A metadata record needs the fields to translate: send `xpaths`, one XPath per line "
-            "(the service has no default list), or is_alto=true for ALTO input.",
+            "(the service has no default list).",
             reason=None,
             cause="missing_xpaths",
         )
@@ -852,14 +827,14 @@ async def translate_document(
         # D3/D11 (atrium-project#10): the same derivation process_single_file() uses, so the
         # filename this endpoint promises the client and the doc_id the record is keyed on
         # cannot diverge. `filename.split('.')[0]` truncated at the FIRST dot, so an upload
-        # named `CTX01.v2.alto.xml` was answered with `CTX01.document.json` while the record
+        # named `CTX01.v2.xml` was answered with `CTX01.document.json` while the record
         # inside it said `CTX01.v2` — and the accreted record was then looked up under the
         # wrong id by the next stage. Original case is preserved deliberately: nothing else in
         # the pipeline lower-cases a doc_id.
         #
         # It reads the BASELINE, which is why it must run after the part above is on disk: an
-        # upload is as likely as a CLI run to be one page of a document (`<doc>-1.alto.xml`),
-        # and for those the uploaded filename is not what the record is keyed on. Deriving
+        # upload need not be named after its document, and then the uploaded filename is not
+        # what the record is keyed on. Deriving
         # from `file.filename` alone would reintroduce exactly the divergence this comment
         # was written about, one level further out.
         #
@@ -876,21 +851,19 @@ async def translate_document(
         # the args Namespace and the paradata config below.
         #
         # `backend=` is not optional: process_single_file() passes `args.backend` down to
-        # process_alto_xml/process_metadata_xml, which record it among the translation's facts.
+        # process_metadata_xml, which records it among the translation's facts.
         # Without the field, the very first REAL request raised AttributeError inside
         # process_single_file's catch-all, which logged a skip and returned success=False —
         # so the endpoint answered 500 for every upload. Nothing in CI could see it: all
-        # /translate tests mock process_single_file, exactly the blindness that let alto's J1
-        # ship (atrium-project#10 review pass; found while landing D3/D4).
+        # /translate tests mock process_single_file, exactly the blindness that let
+        # alto-postprocess's J1 ship (atrium-project#10 review pass; found while landing D3/D4).
         backend_name = models["translator"].name
 
-        xsd_schema = models.get("xsd_schema") if not is_alto else None
+        xsd_schema = models.get("xsd_schema")
         xsd_info = models.get("xsd_info") or {}
         args = argparse.Namespace(
             source_lang=source_lang,
             target_lang=target_lang,
-            alto=is_alto,
-            fast_align=fast_align,
             xsd=xsd_info.get("file") if xsd_schema is not None else None,
             xsd_strict=bool(xsd_strict) if xsd_schema is not None else False,
             document_json=doc_json_path,
@@ -913,13 +886,11 @@ async def translate_document(
             translator=models["translator"],
             source_lang=source_lang,
             target_lang=target_lang,
-            mode="detect" if detected_kind else ("alto" if is_alto else "metadata"),
             output_mode=effective_output_mode,
             allowed_languages=allowed_source_languages(models["translator"], target_lang),
             formats="xml",
             xsd=args.xsd or "",
             xsd_strict=bool(xsd_strict) if xsd_schema is not None else False,
-            fast_align=fast_align,
         )
 
         # The call's paradata (paradata 3.0, atrium-project#84). paradata_dir=None: a service
@@ -940,12 +911,8 @@ async def translate_document(
                     xsd=models.get("xsd_path") if xsd_schema is not None else None,
                 )
             )
-            if not is_alto:
-                # The field list shaped the translation (D34): a parameter, never field text.
-                logger.set_parameter("xpaths", xpaths_list)
-            if detected_kind:
-                # Which mode the root element chose, a parameter as on the command line.
-                logger.set_parameter("detected_kind", {canonical_doc_id(input_path): detected_kind})
+            # The field list shaped the translation (D34): a parameter, never field text.
+            logger.set_parameter("xpaths", xpaths_list)
             # Off the event loop (issue #55): process_single_file() chunks the document
             # and issues one RETRIED, blocking HTTP call to LINDAT per chunk — a single
             # request can legitimately run for minutes. Called inline in an `async def`
@@ -1058,7 +1025,7 @@ async def translate_document(
     # form carries.
     if response_format == "json":
         payload: Dict[str, Any] = {
-            "type": "alto" if is_alto else "metadata",
+            "type": "metadata",
             "filename": out_filename,
             "media_type": "application/xml",
             "content": xml_bytes.decode("utf-8"),
@@ -1078,7 +1045,7 @@ async def translate_document(
         return JSONResponse(payload, headers=extra_headers)
 
     # Deliver multipart/mixed response if document_json is active and generated, allowing
-    # clients to retrieve both the updated ATRIUM Document JSON and the resulting ALTO XML.
+    # clients to retrieve both the ATRIUM Document JSON and the translated XML.
     if json_bytes or log_bytes is not None:
         boundary = uuid.uuid4().hex
         headers = {"Content-Type": f"multipart/mixed; boundary={boundary}", **extra_headers}
@@ -1143,9 +1110,8 @@ def _record_schema_error(record_bytes: bytes) -> Optional[str]:
 def _run_action(run: ParadataLogger) -> Dict[str, Any]:
     """The call's CreateAction (paradata 3.0, atrium-project#84): what it read and what it wrote.
 
-    For a metadata record, `object` is `metadata` and `result` is `metadata-en`, each by SHA-512,
-    with the field list and the translation's facts as parameters and no field text. For ALTO
-    (research use, not a pipeline step) `object` is the original and nothing is a result.
+    `object` is `metadata` and `result` is `metadata-en`, each by SHA-512, with the field list and
+    the translation's facts as parameters and no field text.
     """
     return atrium_rocrate.action_from_paradata(run.record)
 
@@ -1160,7 +1126,7 @@ async def get_info():
         app,
         service=SERVICE,
         limits=LIMITS,
-        supported_formats=["ALTO XML", "AMCR Metadata XML"],
+        supported_formats=["AMCR Metadata XML"],
         vocabulary=models.get("vocabulary_info"),
         xsd=models.get("xsd_info"),
     )

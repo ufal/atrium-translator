@@ -162,9 +162,6 @@ def _configure_noop_pipeline(
     Replace heavyweight pipeline components while preserving the real
     main.py orchestration and DocumentRecord integration.
     """
-    process_alto_xml = MagicMock(
-        name="process_alto_xml",
-    )
     process_metadata_xml = MagicMock(
         name="process_metadata_xml",
     )
@@ -208,11 +205,6 @@ def _configure_noop_pipeline(
 
     monkeypatch.setattr(
         main,
-        "process_alto_xml",
-        process_alto_xml,
-    )
-    monkeypatch.setattr(
-        main,
         "process_metadata_xml",
         process_metadata_xml,
     )
@@ -238,7 +230,6 @@ def _configure_noop_pipeline(
     )
 
     return SimpleNamespace(
-        process_alto_xml=process_alto_xml,
         process_metadata_xml=process_metadata_xml,
         load_xsd=load_xsd,
         translator=translator,
@@ -292,7 +283,7 @@ translation_backend = lindat
             "--target_lang",
             "de",
             "--formats",
-            "alto.xml",
+            "xml",
             "--xpaths",
             str(xpaths_file),
             "--xsd",
@@ -305,10 +296,8 @@ translation_backend = lindat
             str(document_json_out),
             "--download-dir",
             str(download_dir),
-            "--fast-align",
             "--backend",
             "openai_compatible",
-            "--alto",
             str(input_file),
         ],
     )
@@ -319,102 +308,16 @@ translation_backend = lindat
     assert args.output == output
     assert args.source_lang == "auto"
     assert args.target_lang == "de"
-    assert args.formats == "alto.xml"
+    assert args.formats == "xml"
     assert args.xpaths == xpaths_file
     assert args.xsd == str(xsd)
     assert args.vocabulary == vocabulary
     assert args.document_json == document_json
     assert args.document_json_out == document_json_out
     assert args.download_dir == download_dir
-    assert args.fast_align is True
     assert args.backend == "openai_compatible"
-    assert args.alto is True
 
     assert parsed_config["DEFAULT"]["source_lang"] == "cs"
-
-
-def test_main_routes_to_alto_processor_and_writes_sidecars(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    spies = _configure_noop_pipeline(
-        monkeypatch,
-    )
-    config = _write_empty_config(
-        tmp_path,
-    )
-
-    input_file = tmp_path / "sample.alto.xml"
-    input_file.write_text(
-        """<alto xmlns="http://www.loc.gov/standards/alto/ns-v2#">
-  <Layout>
-    <Page ID="P1" WIDTH="100" HEIGHT="100">
-      <PrintSpace>
-        <TextBlock ID="TB1">
-          <TextLine ID="L1">
-            <String ID="S1" CONTENT="Dobrý"/>
-            <String ID="S2" CONTENT="den"/>
-          </TextLine>
-        </TextBlock>
-      </PrintSpace>
-    </Page>
-  </Layout>
-</alto>""",
-        encoding="utf-8",
-    )
-
-    output_dir = tmp_path / "out"
-
-    _run_main(
-        monkeypatch,
-        [
-            "main.py",
-            "--config",
-            str(config),
-            "--alto",
-            "--formats",
-            "alto.xml",
-            "--source_lang",
-            "cs",
-            "--target_lang",
-            "en",
-            "--backend",
-            "lindat",
-            "--output",
-            str(output_dir),
-            str(input_file),
-        ],
-    )
-
-    expected_output = output_dir / "sample_en.alto.xml"
-
-    spies.process_alto_xml.assert_called_once()
-    call = spies.process_alto_xml.call_args
-
-    assert call.args[0] == input_file
-    assert call.args[1] == expected_output
-    assert call.args[2] is spies.translator
-    assert call.args[3:5] == (
-        "cs",
-        "en",
-    )
-    assert call.kwargs["line_anchors"] is True
-    assert isinstance(call.kwargs["facts"], dict)
-
-    spies.get_backend.assert_called_once_with(
-        "lindat",
-        vocab_path=None,
-    )
-    spies.translator.reset_protected_count.assert_called_once()
-    spies.identifier_factory.assert_not_called()
-
-    assert (output_dir / "sample_log.csv").exists()
-    # Record schema 2.0: no record without one sent; the paradata name the original read.
-    assert not (output_dir / "sample.document.json").exists()
-
-    logger = FakeParadataLogger.instances[-1]
-    assert logger.finalized_with == 1
-    assert logger.inputs == ["original"] and logger.outputs == []
 
 
 def test_main_routes_to_metadata_processor_with_vocab_xpaths_and_xsd(
@@ -539,7 +442,7 @@ def test_main_records_processor_failure_without_crashing(
     spies = _configure_noop_pipeline(
         monkeypatch,
     )
-    spies.process_alto_xml.side_effect = RuntimeError(
+    spies.process_metadata_xml.side_effect = RuntimeError(
         "translation failed",
     )
 
@@ -548,7 +451,10 @@ def test_main_records_processor_failure_without_crashing(
     )
     input_file = _write_xml(
         tmp_path,
-        "broken.alto.xml",
+        "broken.xml",
+    )
+    xpaths_file = _write_xpaths(
+        tmp_path,
     )
     output_dir = tmp_path / "out"
 
@@ -558,9 +464,8 @@ def test_main_records_processor_failure_without_crashing(
             "main.py",
             "--config",
             str(config),
-            "--alto",
-            "--formats",
-            "alto.xml",
+            "--xpaths",
+            str(xpaths_file),
             "--backend",
             "lindat",
             "--output",

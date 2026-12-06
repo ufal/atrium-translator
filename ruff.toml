@@ -34,8 +34,8 @@ extend-exclude = [
 # reports 15 findings, and the two clusters that dominate are both wrong for this
 # codebase:
 #
-#   * B905 (`zip()` without strict=) x5, all in utils.py's ALTO dual-pass
-#     reconstruction. A line-count mismatch between the block pass and the line
+#   * B905 (`zip()` without strict=) x5, all in the ALTO dual-pass reconstruction
+#     utils.py had until 2.1.0-beta. A line-count mismatch between the block pass and the line
 #     pass is not an error there -- it is the documented condition that triggers
 #     the 1-by-1 re-translation fallback. `strict=True` would turn a handled case
 #     into an exception on real scanned input; `strict=False` is pure noise.

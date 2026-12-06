@@ -72,35 +72,6 @@ def minimal_xml_file(tmp_path: Path) -> Path:
 
 
 @pytest.fixture()
-def minimal_alto_file(tmp_path: Path) -> Path:
-    path = tmp_path / "sample.alto.xml"
-    path.write_text(
-        """<?xml version="1.0" encoding="UTF-8"?>
-<alto xmlns="http://www.loc.gov/standards/alto/ns-v2#">
-  <Layout>
-    <Page ID="P1" PHYSICAL_IMG_NR="1" WIDTH="100" HEIGHT="100">
-      <PrintSpace>
-        <TextBlock ID="TB1">
-          <TextLine ID="L1">
-            <String ID="S1" CONTENT="Ahoj"/>
-            <String ID="S2" CONTENT="svete"/>
-          </TextLine>
-          <TextLine ID="L2">
-            <String ID="S3" CONTENT="Druha"/>
-            <String ID="S4" CONTENT="radka"/>
-          </TextLine>
-        </TextBlock>
-      </PrintSpace>
-    </Page>
-  </Layout>
-</alto>
-""",
-        encoding="utf-8",
-    )
-    return path
-
-
-@pytest.fixture()
 def amcr_xml_file(tmp_path: Path) -> Path:
     path = tmp_path / "sample_amcr.xml"
     path.write_text(
@@ -125,35 +96,6 @@ def amcr_xml_file(tmp_path: Path) -> Path:
     </record>
   </GetRecord>
 </OAI-PMH>
-""",
-        encoding="utf-8",
-    )
-    return path
-
-
-@pytest.fixture()
-def alto_xml_file(tmp_path: Path) -> Path:
-    path = tmp_path / "sample.alto.xml"
-    path.write_text(
-        """<?xml version="1.0" encoding="UTF-8"?>
-<alto xmlns="http://www.loc.gov/standards/alto/ns-v2#">
-  <Layout>
-    <Page ID="P1" PHYSICAL_IMG_NR="1" WIDTH="1000" HEIGHT="1000">
-      <PrintSpace>
-        <TextBlock ID="TB1">
-          <TextLine ID="L1">
-            <String ID="S1" CONTENT="Dobrý"/>
-            <String ID="S2" CONTENT="den"/>
-          </TextLine>
-          <TextLine ID="L2">
-            <String ID="S3" CONTENT="Archeologický"/>
-            <String ID="S4" CONTENT="výzkum"/>
-          </TextLine>
-        </TextBlock>
-      </PrintSpace>
-    </Page>
-  </Layout>
-</alto>
 """,
         encoding="utf-8",
     )

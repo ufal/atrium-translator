@@ -1,9 +1,9 @@
-"""tests/test_output_mode.py — the replace/append switch and the batch-fallback counter.
+"""tests/test_output_mode.py — the replace/append switch.
 
 Issue #46 asked the tool's central open question: given an XML file, should the
 translation REPLACE the source-language field or be APPENDED beside it? This file
 covers the switch that makes the question answerable on real data instead of in the
-abstract, plus the two defects found while designing it.
+abstract.
 
 What is asserted here, and why each assertion exists:
 
@@ -11,25 +11,11 @@ What is asserted here, and why each assertion exists:
   every existing caller, the shipped samples and the Dockerfile's batch CMD are
   unaffected. A switch that quietly changed the default would be a far worse bug than
   the one it fixes.
-* **Append keeps the source.** The entire point. `agent_dev_logs/digests/46.digest.md`
-  measured what replace costs: on the shipped ALTO sample, 224 blanked and 304
-  over-filled `String` boxes out of 7229, none resized, and the Czech recoverable only
-  from a sidecar CSV.
+* **Append keeps the source.** The entire point: with replace, the Czech is
+  recoverable only from a sidecar CSV.
 * **Append is idempotent.** Replace mode re-translates English into English on a second
   pass with nothing to notice it. Append can do better, because the `xml:lang` marker
   that makes the output readable also makes the re-run detectable.
-* **ALTO append keeps the source.** Every `String` keeps its `CONTENT` and geometry and
-  gains `<ALTERNATIVE PURPOSE="translation:<tgt>">` — ALTO's own element for "an
-  alternative for the word" — carrying exactly what replace mode would have written
-  into that box. The block keeps its source-language label; the `String` inventory
-  stays 1:1; a second pass skips blocks that already carry a translation. (This
-  supersedes the first design, which labelled blocks `LANG=<tgt>` and overwrote
-  `CONTENT` — i.e. replace with a label, losing the Czech from the ALTO.)
-* **Replace relabels what is already labelled.** Scanner ALTO arrives with
-  `TextBlock LANG="cs"`; replace used to leave that on English text.
-* **The batch fallback is counted.** It used to degrade from ~2 calls per page to one
-  per block plus one per line behind `except Exception: pass`, changing wall-clock by
-  an order of magnitude and the output not at all.
 """
 
 from __future__ import annotations
@@ -44,13 +30,9 @@ from utils import (
     OUTPUT_MODE_APPEND,
     OUTPUT_MODE_REPLACE,
     XML_LANG,
-    BatchFallbackCounter,
     normalize_output_mode,
-    process_alto_xml,
     process_metadata_xml,
 )
-
-ALTO_NS = "http://www.loc.gov/standards/alto/ns-v4#"
 
 AMCR_NS = "https://api.aiscr.cz/schema/amcr/2.2/"
 
@@ -73,30 +55,6 @@ _XPATHS = [
     "//amcr:amcr/amcr:lokalita/amcr:chranene_udaje/amcr:nazev",
     "//amcr:amcr/amcr:lokalita/amcr:chranene_udaje/amcr:popis",
 ]
-
-_ALTO_XML = b"""<?xml version="1.0" encoding="utf-8"?>
-<alto xmlns="http://www.loc.gov/standards/alto/ns-v4#">
-  <Layout>
-    <Page ID="P1" HEIGHT="100" WIDTH="100">
-      <PrintSpace>
-        <TextBlock ID="B1">
-          <TextLine ID="L1">
-            <String CONTENT="Zachranny" HEIGHT="10" WIDTH="50" VPOS="1" HPOS="1"/>
-            <String CONTENT="vyzkum" HEIGHT="10" WIDTH="40" VPOS="1" HPOS="60"/>
-          </TextLine>
-          <!-- Two lines, deliberately: page-level batching joins a block's lines with
-               "\n" into ONE request, so a single-line fixture can never exercise the
-               line-count-mismatch path that the fallback counter exists to measure. -->
-          <TextLine ID="L2">
-            <String CONTENT="Vrani" HEIGHT="10" WIDTH="30" VPOS="20" HPOS="1"/>
-            <String CONTENT="kanalizace" HEIGHT="10" WIDTH="45" VPOS="20" HPOS="40"/>
-          </TextLine>
-        </TextBlock>
-      </PrintSpace>
-    </Page>
-  </Layout>
-</alto>
-"""
 
 
 class _StubTranslator:
@@ -129,7 +87,7 @@ def _parse(path):
 
 def _find(root, localname):
     # isinstance guard: root.iter() also yields comments/PIs, whose .tag is a callable
-    # that etree.QName rejects. The ALTO fixture below deliberately contains a comment.
+    # that etree.QName rejects.
     return [e for e in root.iter() if isinstance(e.tag, str) and etree.QName(e).localname == localname]
 
 
@@ -283,183 +241,3 @@ def test_output_mode_reaches_the_document_record(tmp_path):
             output_mode=mode,
         )
         assert doc["output_mode"] == mode
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# ALTO — append keeps the source and adds ALTERNATIVEs; replace relabels
-# ──────────────────────────────────────────────────────────────────────────────
-
-
-def _alternatives(string_elem):
-    return [c for c in string_elem if isinstance(c.tag, str) and etree.QName(c).localname == "ALTERNATIVE"]
-
-
-def test_alto_append_keeps_content_and_adds_translation_alternatives(tmp_path):
-    """The Czech stays in CONTENT; the English sits beside it, one ALTERNATIVE per box."""
-    src = _write(tmp_path, "in.alto.xml", _ALTO_XML)
-    source_strings = _find(_parse(src), "String")
-    source_content = [s.get("CONTENT") for s in source_strings]
-
-    out = tmp_path / "out.alto.xml"
-    process_alto_xml(
-        src,
-        out,
-        _StubTranslator(),
-        "cs",
-        "en",
-        line_anchors=False,
-        output_mode=OUTPUT_MODE_APPEND,
-    )
-
-    root = _parse(out)
-    strings = _find(root, "String")
-    assert len(strings) == len(source_strings), "ALTO must stay 1:1 with the source"
-    assert [s.get("CONTENT") for s in strings] == source_content, "append must not touch CONTENT"
-    for s in strings:
-        assert s.get("HPOS") and s.get("WIDTH"), "geometry is untouched"
-
-    alternatives = [_alternatives(s) for s in strings]
-    assert all(len(a) == 1 for a in alternatives), "exactly one translation ALTERNATIVE per filled String"
-    assert all(a[0].get("PURPOSE") == "translation:en" for a in alternatives)
-    assert [a[0].text for a in alternatives] == ["EN:Zachranny", "vyzkum", "Vrani", "kanalizace"]
-    # Serialised in the document's own namespace, not under an invented prefix.
-    assert all(etree.QName(a[0]).namespace == ALTO_NS for a in alternatives)
-    assert b"ns0:" not in out.read_bytes()
-
-    blocks = _find(root, "TextBlock")
-    assert blocks and all(b.get("LANG") == "cs" for b in blocks), "CONTENT is Czech, so the block says so"
-
-
-def test_alto_append_is_idempotent(tmp_path):
-    """A second append pass must not call the backend nor stack a second ALTERNATIVE."""
-    src = _write(tmp_path, "in.alto.xml", _ALTO_XML)
-    first = tmp_path / "pass1.alto.xml"
-    process_alto_xml(src, first, _StubTranslator(), "cs", "en", output_mode=OUTPUT_MODE_APPEND)
-
-    second_translator = _StubTranslator()
-    second = tmp_path / "pass2.alto.xml"
-    process_alto_xml(first, second, second_translator, "cs", "en", output_mode=OUTPUT_MODE_APPEND)
-
-    assert second_translator.calls == [], "a translated block must not be sent again"
-    assert first.read_bytes() == second.read_bytes()
-    assert all(len(_alternatives(s)) == 1 for s in _find(_parse(second), "String"))
-
-
-def test_alto_replace_mode_adds_no_language_attribute(tmp_path):
-    """An unlabelled input stays unlabelled in replace mode."""
-    src = _write(tmp_path, "in.alto.xml", _ALTO_XML)
-    out = tmp_path / "out.alto.xml"
-    process_alto_xml(src, out, _StubTranslator(), "cs", "en", line_anchors=False)
-    assert all(b.get("LANG") is None for b in _find(_parse(out), "TextBlock"))
-
-
-def test_alto_replace_relabels_an_existing_source_language(tmp_path):
-    """ABBYY writes TextBlock LANG="cs"; once the CONTENT is English, the label must say so."""
-    labelled = _ALTO_XML.replace(b'<TextBlock ID="B1">', b'<TextBlock ID="B1" LANG="cs">')
-    src = _write(tmp_path, "in.alto.xml", labelled)
-    out = tmp_path / "out.alto.xml"
-    process_alto_xml(src, out, _StubTranslator(), "cs", "en", line_anchors=False)
-
-    root = _parse(out)
-    assert [b.get("LANG") for b in _find(root, "TextBlock")] == ["en"]
-    assert _find(root, "String")[0].get("CONTENT") == "EN:Zachranny"
-    assert all(not _alternatives(s) for s in _find(root, "String")), "replace adds no ALTERNATIVE"
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# Batch fallback counter
-# ──────────────────────────────────────────────────────────────────────────────
-
-
-def test_counter_reports_clean_batching():
-    counter = BatchFallbackCounter()
-    counter.batched = 3
-    assert counter.fallbacks == 0
-    assert counter.as_dict()["fallbacks"] == 0
-    assert "3/3" in counter.summary()
-
-
-def test_counter_separates_mismatch_from_transport_error():
-    """The two degradations have different causes and different fixes, so they are counted apart."""
-    counter = BatchFallbackCounter()
-    counter.fallback_mismatch = 2
-    counter.fallback_error = 1
-    counter.fallback_implausible = 4
-    counter.items_retried = 17
-    assert counter.fallbacks == 7
-    summary = counter.summary()
-    assert "2 line-count mismatch" in summary
-    assert "1 transport error" in summary
-    assert "4 implausible reply" in summary
-    assert "17 extra requests" in summary
-
-
-def test_counter_reports_flagged_recovered_and_untranslated_segments():
-    counter = BatchFallbackCounter()
-    counter.segments_flagged = 3
-    counter.segments_recovered = 2
-    counter.segments_untranslated = 1
-    counter.anchors_flagged = 5
-    counter.anchors_recovered = 5
-    counter.anchors_approximated = 4
-    assert counter.needs_attention
-    summary = counter.summary()
-    assert "3 segment(s) and 5 line anchor(s) flagged" in summary
-    assert "2 segment(s) and 5 anchor(s) recovered" in summary
-    assert "1 segment(s) left untranslated" in summary
-    assert "4 line(s) placed by source word count" in summary
-    assert counter.as_dict()["segments_untranslated"] == 1
-
-
-def test_counter_reports_blocks_placed_line_by_line():
-    counter = BatchFallbackCounter()
-    counter.batched = 2
-    counter.blocks_short = 2
-    counter.lines_by_own_translation = 82
-    counter.lines_untranslated = 2
-    assert counter.needs_attention, "a block short of words is worth a WARNING"
-    summary = counter.summary()
-    assert "2 block(s) came back with fewer words than lines of text" in summary
-    assert "82 line(s) took their own line translation, 2 kept their source text" in summary
-    assert counter.as_dict()["blocks_short"] == 2
-
-
-def test_alto_run_counts_a_line_count_mismatch(tmp_path, caplog):
-    """A backend that collapses newlines forces per-item retries — and now says so."""
-
-    class _CollapsingTranslator(_StubTranslator):
-        def translate(self, text, src_lang, tgt_lang="en"):
-            self.calls.append(text)
-            # Answer a multi-line request with ONE line: the exact shape that used to
-            # fall through `except Exception: pass` unnoticed.
-            return "EN:collapsed"
-
-    src = _write(tmp_path, "in.alto.xml", _ALTO_XML)
-    translator = _CollapsingTranslator()
-    with caplog.at_level(logging.WARNING, logger="utils"):
-        process_alto_xml(src, tmp_path / "out.alto.xml", translator, "cs", "en", line_anchors=True)
-
-    assert "fell back to per-item requests" in caplog.text
-    assert "line-count mismatch" in caplog.text
-
-
-def test_alto_run_counts_a_transport_error(tmp_path, caplog):
-    """A raised backend error must be logged with its reason, not swallowed."""
-
-    class _FlakyTranslator(_StubTranslator):
-        def __init__(self):
-            super().__init__()
-            self.first = True
-
-        def translate(self, text, src_lang, tgt_lang="en"):
-            if self.first and "\n" in text:
-                self.first = False
-                raise RuntimeError("upstream 503")
-            return super().translate(text, src_lang, tgt_lang)
-
-    src = _write(tmp_path, "in.alto.xml", _ALTO_XML)
-    with caplog.at_level(logging.WARNING, logger="utils"):
-        process_alto_xml(src, tmp_path / "out.alto.xml", _FlakyTranslator(), "cs", "en", line_anchors=True)
-
-    assert "upstream 503" in caplog.text, "the swallowed reason is now reported"
-    assert "transport error" in caplog.text

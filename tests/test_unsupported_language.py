@@ -5,7 +5,7 @@ A source language the backend cannot translate is reported (translator#52, optio
 
 With ``source_lang=auto`` a segment the identifier places, confidently, in a language the backend
 cannot translate (Latin ``la`` 0.97, Hungarian ``hu`` 0.99 on LINDAT) falls back to the element's
-label, the document's language, then the default — and goes to that language's model. Until #52
+label, the record's language, then the default — and goes to that language's model. Until #52
 the only trace was one log line per document; the ``_log.csv`` said ``ok`` and the record said
 nothing. The segment is still translated from the fallback (that was decided: report, do not
 refuse), and now:
@@ -26,10 +26,8 @@ import json
 import logging
 from unittest.mock import MagicMock, patch
 
-from lxml import etree
-
 from processors.language import SourceLanguagePolicy
-from utils import STATUS_OK, STATUS_UNSUPPORTED_LANG, STATUS_UNTRANSLATED, process_alto_xml, process_metadata_xml
+from utils import STATUS_OK, STATUS_UNSUPPORTED_LANG, STATUS_UNTRANSLATED, process_metadata_xml
 
 LINDAT_MODELS = ["cs-en", "de-en", "fr-en", "pl-en", "ru-en", "uk-en", "en-cs", "uk-cs"]
 
@@ -148,7 +146,7 @@ def test_an_explicit_source_language_reports_nothing(tmp_path):
 
 
 def test_a_backend_that_translates_latin_reports_nothing(tmp_path):
-    """EuroLLM or MADLAD (`ct2`) list `la` and `hu`: then the detection is simply used."""
+    """A backend that lists `la` and `hu` (an LLM, say): then the detection is simply used."""
     translator = _Lindat()
     translator.supported_models = None
     translator.supported_languages = lambda: ["cs", "de", "la", "hu", "en"]
@@ -156,48 +154,6 @@ def test_a_backend_that_translates_latin_reports_nothing(tmp_path):
     assert set(rows.values()) == {STATUS_OK}
     assert dict(translator.calls)[LATIN] == "la" and dict(translator.calls)[HUNGARIAN] == "hu"
     assert "unsupported_source_langs" not in doc
-
-
-ALTO_NS = "http://www.loc.gov/standards/alto/ns-v3#"
-
-
-def _block(block_id, text):
-    words = "".join(f'<String CONTENT="{w}" HPOS="{i}" WIDTH="9"/>' for i, w in enumerate(text.split()))
-    return f'<TextBlock ID="{block_id}"><TextLine ID="{block_id}L1">{words}</TextLine></TextBlock>'
-
-
-_ALTO = f"""<?xml version="1.0" encoding="UTF-8"?>
-<alto xmlns="{ALTO_NS}"><Layout><Page ID="P1"><PrintSpace>
-{_block("B1", CZECH)}{_block("B2", LATIN)}{_block("B3", HUNGARIAN)}{_block("B4", GERMAN)}
-</PrintSpace></Page></Layout></alto>
-""".encode()
-
-
-def test_alto_blocks_in_latin_and_hungarian_are_reported_line_by_line(tmp_path):
-    src = tmp_path / "doc.alto.xml"
-    src.write_bytes(_ALTO)
-    translator, doc, buffer = _Lindat(), {}, io.StringIO()
-    process_alto_xml(
-        src,
-        tmp_path / "out.xml",
-        translator,
-        "auto",
-        "en",
-        csv_writer=csv.writer(buffer),
-        identifier=_Identifier(),
-        facts=doc,
-    )
-    statuses = {row[2]: row[5] for row in csv.reader(io.StringIO(buffer.getvalue()))}
-    assert statuses == {
-        "B1L1": STATUS_OK,
-        "B2L1": STATUS_UNSUPPORTED_LANG,
-        "B3L1": STATUS_UNSUPPORTED_LANG,
-        "B4L1": STATUS_OK,
-    }
-    assert doc["unsupported_source_langs"] == {"hu": 1, "la": 1}
-    out = etree.parse(str(tmp_path / "out.xml")).getroot()
-    latin = [s.get("CONTENT") for s in out.iter(f"{{{ALTO_NS}}}String") if s.getparent().get("ID") == "B2L1"]
-    assert latin[0].startswith("EN[cs]:"), "translated from the fallback, as before"
 
 
 def test_an_untrustworthy_guess_is_not_reported(tmp_path):
@@ -240,7 +196,7 @@ def test_the_service_records_the_count_in_its_paradata(monkeypatch):
                 "file": ("rec.xml", _META, "application/xml"),
                 "document_json": ("seed.document.json", json.dumps(seed).encode(), "application/json"),
             },
-            data={"is_alto": "false", "response_format": "json", "xpaths": "\n".join(_XPATHS)},
+            data={"response_format": "json", "xpaths": "\n".join(_XPATHS)},
         )
     assert response.status_code == 200, response.text[:400]
     body = response.json()

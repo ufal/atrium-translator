@@ -43,30 +43,16 @@ from urllib.parse import parse_qs, urlparse
 SUPPORTED_MODELS = ["cs-en", "de-en", "fr-en", "pl-en", "ru-en", "uk-en"]
 
 # Suffix appended to every token, so a test can prove the text in the returned
-# ALTO came through this path and is not the source copied by some fallback.
+# record came through this path and is not the source copied by some fallback.
 #
-# A per-token suffix rather than a per-line prefix, and the difference is not
-# cosmetic: the ALTO reconstruction redistributes translated tokens back onto the
-# original String geometry, so a marker that adds one token per line shifts every
-# String after it and empties the last one. The first version of this stub did
-# exactly that and produced a document with a blank CONTENT attribute -- a stub
-# artefact that looked like a reconstruction bug. TOKEN COUNT AND LINE COUNT ARE
-# BOTH LOAD-BEARING here; a stub that changes either is testing its own
-# distortion rather than the pipeline.
+# A per-token suffix rather than a per-line prefix: TOKEN COUNT AND LINE COUNT ARE
+# BOTH LOAD-BEARING here (a multi-line reply is mapped back by its lines); a stub
+# that changes either is testing its own distortion rather than the pipeline.
 TOKEN_SUFFIX = "~mt"
 
 
 def translate_text(text: str, src: str, tgt: str) -> str:
     """Suffix every token, preserving line count, token count AND token order.
-
-    All three are load-bearing, and the third was learned the hard way. An earlier
-    version of this stub reversed each line's word order to make the
-    transformation obvious. Token counts matched, yet documents came back with
-    text piled into the first line and later String elements blank -- which looks
-    exactly like a reconstruction bug and is not one. The ALTO realignment maps
-    translated tokens onto the original String geometry using similarity AND
-    position, so reversing word order is adversarial input no real translation
-    engine produces: cs->en reorders locally, it does not mirror a line.
 
     A stub must be unrealistic only in ways that do not matter. This one changes
     the text visibly (every token is marked) while leaving the structure a real

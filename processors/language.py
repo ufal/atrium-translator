@@ -8,8 +8,8 @@ trustworthy and otherwise falls back, in this order:
 1. **detected** — the text has at least ``LANG_ID_MIN_LETTERS`` letters, and one of
    the identifier's top candidates scores at least ``LANG_ID_MIN_CONFIDENCE`` *and*
    is a language the translation backend can actually translate;
-2. **hint** — the element's own label (ALTO ``LANG``/``language``, metadata
-   ``xml:lang``), if the backend can translate that language;
+2. **hint** — the field's own label (``xml:lang``), if the backend can translate
+   that language;
 3. **context** — the language of the whole document, resolved once by the same rule;
 4. **default** — the default source language (``--default-source-lang`` → config
    ``default_source_lang`` → ``DEFAULT_SOURCE_LANG`` → ``cs``).
@@ -70,7 +70,7 @@ DEFAULT_TOP_K = 5
 
 #: How much of a document is used to resolve its overall language. A setting since
 #: atrium-project#53 (LANG_ID_DOCUMENT_CHARS in tool_limits.py, read per use); this name is
-#: its DEFAULT, kept for the callers that import it (eval/langid_report.py).
+#: its DEFAULT, kept for the callers that import it.
 DOCUMENT_SAMPLE_CHARS = LANG_ID_DOCUMENT_CHARS.default
 
 # ISO 639-3 (FastText / NLLB LID labels) → ISO 639-1 (what translation backends and

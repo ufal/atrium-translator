@@ -191,12 +191,12 @@ import atrium_openapi  # noqa: E402
 
 _SPEC = atrium_openapi.load(Path(__file__).resolve().parent.parent / "service" / "openapi.json")
 
-_ALTO_XML = (
-    b'<?xml version="1.0" encoding="UTF-8"?><alto xmlns="http://www.loc.gov/standards/alto/ns-v2#"><Layout>'
-    b'<Page ID="P1" PHYSICAL_IMG_NR="1" WIDTH="1000" HEIGHT="1000"><PrintSpace><TextBlock ID="TB1">'
-    b'<TextLine ID="L1"><String ID="S1" CONTENT="Dobr\xc3\xbd"/><String ID="S2" CONTENT="den"/></TextLine>'
-    b"</TextBlock></PrintSpace></Page></Layout></alto>"
+_RECORD_XML = (
+    b'<?xml version="1.0" encoding="UTF-8"?><amcr:amcr xmlns:amcr="https://api.aiscr.cz/schema/amcr/2.2/">'
+    b"<amcr:nazev>Dobr\xc3\xbd den</amcr:nazev></amcr:amcr>"
 )
+#: The field list every translation needs (D34).
+_FORM = {"xpaths": "//amcr:amcr/amcr:nazev"}
 _SEED_ID = "C-000000102A"
 #: A #67 R1 seed: the AMČR file id and the source, nothing else.
 _SEED = {"doc_id": _SEED_ID, "source": {"sha512": "a" * 128, "filename": "scan.pdf", "media_type": "application/pdf"}}
@@ -226,14 +226,14 @@ def test_response_format_json_conforms_including_the_record():
         response = client.post(
             "/translate?source_lang=cs",
             files={
-                "file": ("scan.alto.xml", _ALTO_XML, "application/xml"),
+                "file": ("scan.xml", _RECORD_XML, "application/xml"),
                 "document_json": ("seed.document.json", json.dumps(_SEED).encode(), "application/json"),
             },
-            data={"is_alto": "true", "response_format": "json"},
+            data={**_FORM, "response_format": "json"},
         )
     body = _conforms(200, response)
     assert response.headers["content-type"].startswith("application/json")
-    assert (body["type"], body["filename"], body["media_type"]) == ("alto", "scan_en.alto.xml", "application/xml")
+    assert (body["type"], body["filename"], body["media_type"]) == ("metadata", "scan_en.xml", "application/xml")
     assert "EN:" in body["content"] and body["content"].startswith("<?xml")
     # Record schema 2.0: the translator writes nothing into the record; it comes back as a 2.0
     # record with the seed's content and nothing added.
@@ -244,8 +244,8 @@ def test_response_format_json_without_a_record_has_none():
     with patch("service.api.models", _models()):
         response = client.post(
             "/translate?source_lang=cs&response_format=json",
-            files={"file": ("scan.alto.xml", _ALTO_XML, "application/xml")},
-            data={"is_alto": "true"},
+            files={"file": ("scan.xml", _RECORD_XML, "application/xml")},
+            data=_FORM,
         )
     body = _conforms(200, response)
     assert "document_json" not in body and body["limits_applied"] == []
@@ -255,8 +255,8 @@ def test_the_default_response_is_still_the_xml():
     with patch("service.api.models", _models()):
         response = client.post(
             "/translate?source_lang=cs",
-            files={"file": ("scan.alto.xml", _ALTO_XML, "application/xml")},
-            data={"is_alto": "true"},
+            files={"file": ("scan.xml", _RECORD_XML, "application/xml")},
+            data=_FORM,
         )
     assert response.status_code == 200 and response.headers["content-type"].startswith("application/xml")
     assert b"EN:" in response.content
@@ -265,9 +265,7 @@ def test_the_default_response_is_still_the_xml():
 def test_an_unknown_response_format_is_422_from_either_source():
     for kwargs in ({"data": {"response_format": "yaml"}}, {"params": {"response_format": "yaml"}}):
         with patch("service.api.models", _models()):
-            response = client.post(
-                "/translate", files={"file": ("scan.alto.xml", _ALTO_XML, "application/xml")}, **kwargs
-            )
+            response = client.post("/translate", files={"file": ("scan.xml", _RECORD_XML, "application/xml")}, **kwargs)
         assert _conforms(422, response)["reason"] is None
 
 
@@ -277,7 +275,7 @@ def test_a_non_xml_upload_is_415_unsupported_media_type():
 
 
 def test_a_wrong_content_type_is_415_unsupported_media_type():
-    response = client.post("/translate", content=b"<alto/>", headers={"Content-Type": "application/xml"})
+    response = client.post("/translate", content=_RECORD_XML, headers={"Content-Type": "application/xml"})
     body = _conforms(415, response)
     assert body["reason"] == "unsupported_media_type"
     assert body["accepted"] == ["application/json", "multipart/form-data"]
@@ -290,9 +288,10 @@ def test_a_record_that_cannot_be_opened_is_422_invalid_record_before_any_transla
         response = client.post(
             "/translate",
             files={
-                "file": ("scan.alto.xml", _ALTO_XML, "application/xml"),
+                "file": ("scan.xml", _RECORD_XML, "application/xml"),
                 "document_json": ("r.document.json", record, "application/json"),
             },
+            data=_FORM,
         )
     body = _conforms(422, response)
     assert body["reason"] == "invalid_record" and mock_process.call_count == 0
@@ -304,9 +303,10 @@ def test_an_empty_record_part_counts_as_none():
         response = client.post(
             "/translate?source_lang=cs",
             files={
-                "file": ("scan.alto.xml", _ALTO_XML, "application/xml"),
+                "file": ("scan.xml", _RECORD_XML, "application/xml"),
                 "document_json": ("r.document.json", b"", "application/json"),
             },
+            data=_FORM,
         )
     assert response.status_code == 200 and response.headers["content-type"].startswith("application/xml")
 
@@ -319,9 +319,10 @@ def test_a_seed_with_a_byte_order_mark_is_accepted():
         response = client.post(
             "/translate?source_lang=cs&response_format=json",
             files={
-                "file": ("scan.alto.xml", _ALTO_XML, "application/xml"),
+                "file": ("scan.xml", _RECORD_XML, "application/xml"),
                 "document_json": ("seed.document.json", seed, "application/json"),
             },
+            data=_FORM,
         )
     assert _conforms(200, response)["document_json"]["doc_id"] == _SEED_ID
 
@@ -332,9 +333,7 @@ def test_a_draining_replica_refuses_new_work_with_the_error_body():
     was_draining = _state.draining
     try:
         _state.draining = True
-        body = _conforms(
-            503, client.post("/translate", files={"file": ("scan.alto.xml", _ALTO_XML, "application/xml")})
-        )
+        body = _conforms(503, client.post("/translate", files={"file": ("scan.xml", _RECORD_XML, "application/xml")}))
         assert body["reason"] is None
     finally:
         _state.draining = was_draining

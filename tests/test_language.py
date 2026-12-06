@@ -1,18 +1,16 @@
 """tests/test_language.py — source-language resolution for ``--source_lang auto``.
 
-The specification is a real run over the Czech ALTO sample: FastText answered
-``krc``, ``yue``, ``bod``, ``epo`` and ``swh`` for short OCR blocks, and every such
-guess used to become the block's source language (UDPipe had no model, batches
-split per bogus language, append mode would have stamped it as ``LANG``). When
-detection could not run at all the answer was ``"en"`` — the target — so the block
-was left untranslated.
+The specification is a real run over Czech OCR text: FastText answered ``krc``,
+``yue``, ``bod``, ``epo`` and ``swh`` for short segments, and every such guess used to
+become the segment's source language. When detection could not run at all the answer
+was ``"en"`` — the target — so the segment was left untranslated.
 
-Asserted here, from the pure policy up to both document paths:
+Asserted here, from the pure policy up to the metadata record:
 
 * a guess is used only if the text is long enough, the score is high enough, and
   the backend can translate that language — a lower-ranked plausible candidate
   can still win;
-* otherwise: the element's own label, then the document's language, then the
+* otherwise: the field's own label, then the document's language, then the
   default source language — never ``en`` by accident, never an exotic code;
 * the per-document log line says what was overridden.
 """
@@ -25,7 +23,6 @@ import logging
 from unittest.mock import MagicMock
 
 import pytest
-from lxml import etree
 
 from processors.language import (
     LanguageTally,
@@ -37,7 +34,7 @@ from processors.language import (
     normalise_lang_code,
     resolve_source_language,
 )
-from utils import OUTPUT_MODE_APPEND, process_alto_xml, process_metadata_xml
+from utils import process_metadata_xml
 
 LINDAT_MODELS = ["cs-en", "de-en", "fr-en", "pl-en", "ru-en", "uk-en", "en-cs", "uk-cs"]
 LINDAT_SOURCES = frozenset({"cs", "de", "fr", "pl", "ru", "uk", "en"})
@@ -163,7 +160,7 @@ def test_without_context_the_default_applies():
 
 
 def test_an_unavailable_model_never_means_english():
-    """The old contract answered ("en", 0.0) — the target — and the block went untranslated."""
+    """The old contract answered ("en", 0.0) — the target — and the segment went untranslated."""
     resolution = resolve_source_language(_Candidates([]), LONG_CZECH, POLICY)
     assert resolution.lang == "cs" and resolution.basis == "default"
 
@@ -262,83 +259,6 @@ class _Translator:
         return "\n".join(f"EN:{line}" if line.strip() else line for line in text.split("\n"))
 
 
-ALTO_NS = "http://www.loc.gov/standards/alto/ns-v3#"
-
-
-def _string(word, x):
-    return f'<String CONTENT="{word}" HPOS="{x}" WIDTH="9"/>'
-
-
-def _line(line_id, words):
-    return f'<TextLine ID="{line_id}">' + "".join(_string(w, i) for i, w in enumerate(words.split())) + "</TextLine>"
-
-
-_ALTO = f"""<?xml version="1.0" encoding="UTF-8"?>
-<alto xmlns="{ALTO_NS}"><Layout><Page ID="P1"><PrintSpace>
-<TextBlock ID="B1">{_line("B1L1", LONG_CZECH)}</TextBlock>
-<TextBlock ID="B2" LANG="sk">{_line("B2L1", "Vojtěch Marek")}</TextBlock>
-<TextBlock ID="B3" LANG="de">{_line("B3L1", "Grabungsbericht Nummer drei")}</TextBlock>
-<TextBlock ID="B4">{_line("B4L1", "Objednatel: Obec Vraní")}</TextBlock>
-<TextBlock ID="B5" LANG="cs">{_line("B5L1", "Nálezová zpráva z výzkumu v roce")}</TextBlock>
-</PrintSpace></Page></Layout></alto>
-""".encode()
-
-
-def _run_alto(tmp_path, identifier, **kwargs):
-    src = tmp_path / "doc.alto.xml"
-    src.write_bytes(_ALTO)
-    out = tmp_path / "doc_en.alto.xml"
-    translator, doc = _Translator(), {}
-    process_alto_xml(src, out, translator, "auto", "en", identifier=identifier, facts=doc, **kwargs)
-    blocks = {b.get("ID"): b for b in etree.parse(str(out)).getroot().iter(f"{{{ALTO_NS}}}TextBlock")}
-    return translator, doc, blocks
-
-
-def test_alto_blocks_only_ever_get_a_translatable_language(tmp_path, caplog):
-    with caplog.at_level(logging.INFO, logger="utils"):
-        translator, doc, _ = _run_alto(tmp_path, _OcrLikeIdentifier())
-
-    assert set(translator.languages) == {"cs", "de"}, "no yue, no sk"
-    assert doc["detected_source_lang"] == "cs"
-    assert "document cs (detected" in caplog.text
-    assert "FastText guesses not used: yue" in caplog.text
-    assert any(r.levelno == logging.WARNING and "source language" in r.getMessage() for r in caplog.records)
-
-
-def test_alto_append_labels_blocks_with_a_real_language(tmp_path):
-    _, _, blocks = _run_alto(tmp_path, _OcrLikeIdentifier(), output_mode=OUTPUT_MODE_APPEND)
-    assert blocks["B1"].get("LANG") == "cs", "detected"
-    assert blocks["B4"].get("LANG") == "cs", "inherited from the document, not 'yue'"
-    assert blocks["B2"].get("LANG") == "sk", "an existing label is never rewritten in append mode"
-    assert blocks["B3"].get("LANG") == "de"
-
-
-def test_alto_with_no_identifier_or_no_model_falls_back_not_to_english(tmp_path):
-    for identifier in (None, _Candidates([])):
-        translator, doc, _ = _run_alto(tmp_path, identifier)
-        assert "en" not in translator.languages
-        assert set(translator.languages) == {"cs", "de"}
-        assert doc["detected_source_lang"] == "cs"
-
-
-def test_alto_default_source_language_is_configurable(tmp_path):
-    policy = SourceLanguagePolicy(default="pl", allowed=LINDAT_SOURCES)
-    translator, doc, _ = _run_alto(tmp_path, _Candidates([]), lang_policy=policy)
-    assert doc["detected_source_lang"] == "pl"
-    # Blocks with a supported label keep it; the rest take the (default) document language.
-    assert set(translator.languages) == {"pl", "de", "cs"}
-
-
-def test_alto_explicit_source_language_detects_nothing(tmp_path):
-    identifier = _OcrLikeIdentifier()
-    src = tmp_path / "doc.alto.xml"
-    src.write_bytes(_ALTO)
-    translator, doc = _Translator(), {}
-    process_alto_xml(src, tmp_path / "out.xml", translator, "cs", "en", identifier=identifier, facts=doc)
-    assert identifier.calls == [] and set(translator.languages) == {"cs"}
-    assert "detected_source_lang" not in doc
-
-
 AMCR_NS = "https://api.aiscr.cz/schema/amcr/2.2/"
 _META = f"""<?xml version="1.0" encoding="utf-8"?>
 <amcr:amcr xmlns:amcr="{AMCR_NS}" xmlns:xml="http://www.w3.org/XML/1998/namespace">
@@ -368,3 +288,44 @@ def test_metadata_fields_resolve_through_the_record_language(tmp_path):
     # nazev: short → record language; popis: detected; poznamka: its own xml:lang.
     assert translator.languages == ["cs", "cs", "de"]
     assert doc["detected_source_lang"] == "cs"
+
+
+_XPATHS = ["//amcr:amcr/amcr:nazev", "//amcr:amcr/amcr:popis", "//amcr:amcr/amcr:poznamka"]
+
+
+def _run_meta(tmp_path, identifier, src_lang="auto", **kwargs):
+    src = tmp_path / "rec.xml"
+    src.write_bytes(_META)
+    translator, doc = _Translator(), {}
+    process_metadata_xml(
+        src, tmp_path / "out.xml", _XPATHS, translator, src_lang, "en", identifier=identifier, facts=doc, **kwargs
+    )
+    return translator, doc
+
+
+def test_metadata_with_no_identifier_or_no_model_falls_back_not_to_english(tmp_path):
+    for identifier in (None, _Candidates([])):
+        translator, doc = _run_meta(tmp_path, identifier)
+        assert translator.languages == ["cs", "cs", "de"], "the default, then the field's own label"
+        assert doc["detected_source_lang"] == "cs"
+
+
+def test_metadata_default_source_language_is_configurable(tmp_path):
+    policy = SourceLanguagePolicy(default="pl", allowed=LINDAT_SOURCES)
+    translator, doc = _run_meta(tmp_path, _Candidates([]), lang_policy=policy)
+    assert doc["detected_source_lang"] == "pl"
+    assert translator.languages == ["pl", "pl", "de"]
+
+
+def test_metadata_explicit_source_language_detects_nothing(tmp_path):
+    identifier = _OcrLikeIdentifier()
+    translator, doc = _run_meta(tmp_path, identifier, src_lang="cs")
+    assert identifier.calls == [] and set(translator.languages) == {"cs"}
+    assert "detected_source_lang" not in doc
+
+
+def test_metadata_log_says_how_each_field_was_resolved(tmp_path, caplog):
+    with caplog.at_level(logging.INFO, logger="utils"):
+        _run_meta(tmp_path, _OcrLikeIdentifier())
+    assert "document cs (detected, FastText top guess cs 0.98)" in caplog.text
+    assert "fields: cs 2 (context 1, detected 1); de 1 (hint 1)" in caplog.text

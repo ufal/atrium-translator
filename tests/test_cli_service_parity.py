@@ -1,14 +1,13 @@
 """
 tests/test_cli_service_parity.py — the command line and `/translate` translate alike (atrium-project#72).
 
-The same ALTO page and the same AMČR record go through `main.main()` and through `/translate`, with one
-stub backend on both sides: the translated XML, the log rows and the record's `translations` block must be
-equal. The other checks pin what v1.6.0-beta aligned:
+The same AMČR record goes through `main.main()` and through `/translate`, with one stub backend on both
+sides: the translated XML, the log rows and the run's translation facts must be equal. The other checks
+pin what v1.6.0-beta aligned:
 
-* the kind of a file is decided by its root element (`utils.xml_kind`) on both sides when the caller does
-  not say: no `--alto`/`--xpaths`/`--formats`, no `is_alto`; a mode the caller names is kept;
-* the service's opt-in fields `fast_align`, `include_log`, `include_record`, `xsd_strict` (with `XSD_PATH`)
-  and its `document_json_schema_error`;
+* an ALTO file is refused on both sides, told by its root element (`utils.xml_kind`), whatever its name;
+* the service's opt-in fields `include_log`, `include_record`, `xsd_strict` (with `XSD_PATH`) and its
+  `document_json_schema_error`;
 * the command line's `-o <file>.xml`, `.txt` URL lists inside a directory, and one record per document in
   a batch.
 
@@ -46,14 +45,7 @@ from utils import load_xsd
 client = TestClient(api_module.app)
 
 _ALTO = """<?xml version="1.0" encoding="UTF-8"?>
-<alto xmlns="http://www.loc.gov/standards/alto/ns-v2#">
-  <Layout><Page ID="P1" PHYSICAL_IMG_NR="1" WIDTH="1000" HEIGHT="1000"><PrintSpace>
-    <TextBlock ID="B1">
-      <TextLine ID="L1"><String ID="S1" CONTENT="Výzkum"/><String ID="S2" CONTENT="hradiště"/></TextLine>
-      <TextLine ID="L2"><String ID="S3" CONTENT="u"/><String ID="S4" CONTENT="Davle"/></TextLine>
-    </TextBlock>
-  </PrintSpace></Page></Layout>
-</alto>
+<alto xmlns="http://www.loc.gov/standards/alto/ns-v2#"><Layout/></alto>
 """
 
 _AMCR = """<?xml version="1.0" encoding="UTF-8"?>
@@ -77,7 +69,7 @@ _XSD_STRICTER = _XSD_OK.replace(
 
 
 class StubBackend:
-    """A deterministic backend: each line comes back prefixed, so the alignment keeps the line count."""
+    """A deterministic backend: each line comes back prefixed."""
 
     name = "stub"
     supports_glossary = False
@@ -138,7 +130,7 @@ def _translations(paradata: dict) -> dict:
 
 
 def _service(name: str, body: str, **data) -> dict:
-    # The field list comes with the request (D34); it is ignored for ALTO.
+    # The field list comes with the request (D34).
     form = {"source_lang": "cs", "response_format": "json", "include_log": "true", "xpaths": _XPATHS}
     form.update({key: str(value).lower() for key, value in data.items()})
     response = client.post("/translate", files={"file": (name, body.encode("utf-8"), "application/xml")}, data=form)
@@ -146,19 +138,22 @@ def _service(name: str, body: str, **data) -> dict:
     return response.json()
 
 
-@pytest.mark.parametrize(
-    ("name", "body", "cli_flags"),
-    [
-        ("CTX000000003-1.alto.xml", _ALTO, []),  # no mode flag: the root element decides
-        ("C-TX-201750164.xml", _AMCR, ["--xpaths", "fields.txt"]),
-    ],
-)
-def test_the_same_input_gives_the_same_xml_log_and_record(stub, monkeypatch, tmp_path, name, body, cli_flags):
+def test_the_same_input_gives_the_same_xml_log_and_record(stub, monkeypatch, tmp_path):
+    name, body = "C-TX-201750164.xml", _AMCR
     source = tmp_path / "in" / name
     source.parent.mkdir()
     source.write_text(body, encoding="utf-8")
     code = _cli(
-        monkeypatch, str(source), "--source_lang", "cs", "--backend", "stub", "-o", str(tmp_path / "out"), *cli_flags
+        monkeypatch,
+        str(source),
+        "--source_lang",
+        "cs",
+        "--backend",
+        "stub",
+        "-o",
+        str(tmp_path / "out"),
+        "--xpaths",
+        "fields.txt",
     )
     assert code == EXIT_OK
 
@@ -168,8 +163,7 @@ def test_the_same_input_gives_the_same_xml_log_and_record(stub, monkeypatch, tmp
     cli_paradata = json.loads(next((out / "paradata").glob("*.json")).read_text(encoding="utf-8"))
     assert not list(out.glob("*.document.json")), "no record without one sent (record schema 2.0)"
 
-    # The command line's --xpaths names the metadata mode; the service's is_alto=false does.
-    answer = _service(name, body, **({"is_alto": False} if cli_flags else {}))
+    answer = _service(name, body)
     assert answer["filename"] == translated_filename(name, "en")
     assert _canonical(answer["content"].encode("utf-8")) == _canonical(cli_xml)
     assert answer["log_filename"] == next(out.glob("*_log.csv")).name
@@ -205,44 +199,27 @@ def _assert_same_paradata(cli: dict, service: dict) -> None:
     assert cli["limits"] == service["limits"]
 
 
-def test_both_sides_detect_the_kind_from_the_root_element(stub, monkeypatch, tmp_path):
-    """No mode given: ALTO by its root, a record by any other root, on both sides."""
-    assert _service("record.xml", _AMCR)["type"] == "metadata"  # was ALTO by default, and untranslated
-    assert _service("scan.xml", _ALTO)["type"] == "alto"  # the name does not decide
+def test_both_sides_refuse_an_alto_file_whatever_its_name(stub, monkeypatch, tmp_path):
+    """The translator translates metadata records only: the root element tells an ALTO file apart."""
+    response = client.post(
+        "/translate", files={"file": ("scan.xml", _ALTO.encode("utf-8"), "application/xml")}, data={"xpaths": _XPATHS}
+    )
+    assert response.status_code == 422 and response.json()["cause"] == "alto_not_translated"
 
-    seen = {}
-
-    def fake(**kwargs):
-        seen[kwargs["file_path"].name] = kwargs["args"].alto
-        return True, 0
-
-    monkeypatch.setattr(main_module, "process_single_file", fake)
-    # No mode flag: each file's root decides. The field list comes with the job (D34), never from
-    # config.txt, so a record in a run without --xpaths is refused by name and the ALTO page runs.
-    (tmp_path / "config.txt").write_text("[DEFAULT]\nformats = xml\nfields = fields.txt\n", encoding="utf-8")
+    seen = []
+    monkeypatch.setattr(
+        main_module, "process_single_file", lambda **kw: (seen.append(kw["file_path"].name), (True, 0))[1]
+    )
     folder = tmp_path / "mixed"
     folder.mkdir()
     (folder / "record.xml").write_text(_AMCR, encoding="utf-8")
     (folder / "scan.xml").write_text(_ALTO, encoding="utf-8")
-    assert _cli(monkeypatch, str(folder), "--source_lang", "cs", "-o", str(tmp_path / "out")) == EXIT_FAILED
-    assert seen == {"scan.xml": True}
+    code = _cli(monkeypatch, str(folder), "--xpaths", "fields.txt", "--source_lang", "cs", "-o", str(tmp_path / "out"))
+    assert code == EXIT_FAILED
+    assert seen == ["record.xml"]
 
 
-def test_a_mode_the_caller_names_is_kept(stub, monkeypatch, tmp_path, capsys):
-    assert _service("scan.alto.xml", _ALTO, is_alto=False)["type"] == "metadata"
-
-    seen = {}
-    monkeypatch.setattr(
-        main_module, "process_single_file", lambda **kw: (seen.setdefault("alto", kw["args"].alto), (True, 0))[1]
-    )
-    record = tmp_path / "record.xml"
-    record.write_text(_AMCR, encoding="utf-8")
-    assert _cli(monkeypatch, str(record), "--alto", "--formats", "xml", "-o", str(tmp_path / "out")) == EXIT_OK
-    assert seen["alto"] is True
-    assert "its root element makes it metadata" in capsys.readouterr().out
-
-
-def test_an_upload_that_is_not_xml_is_refused_when_its_kind_is_asked(stub):
+def test_an_upload_that_is_not_xml_is_refused(stub):
     response = client.post("/translate", files={"file": ("broken.xml", b"<amcr><nazev>", "application/xml")})
     assert response.status_code == 422
     assert response.json().get("cause") == "malformed_xml"
@@ -251,8 +228,8 @@ def test_an_upload_that_is_not_xml_is_refused_when_its_kind_is_asked(stub):
 def test_the_record_comes_back_only_when_sent(stub):
     """Record schema 2.0: the translator writes no record of its own, so `include_record` alone
     brings none back; a record sent with the file comes back with nothing added."""
-    form = {"source_lang": "cs", "response_format": "json"}
-    files = {"file": ("CTX000000003-1.alto.xml", _ALTO.encode("utf-8"), "application/xml")}
+    form = {"source_lang": "cs", "response_format": "json", "xpaths": _XPATHS}
+    files = {"file": ("CTX000000003-1.xml", _AMCR.encode("utf-8"), "application/xml")}
     assert "document_json" not in client.post("/translate", files=files, data=form).json()
     asked = client.post("/translate", files=files, data={**form, "include_record": "true"}).json()
     assert "document_json" not in asked
@@ -264,26 +241,13 @@ def test_the_record_comes_back_only_when_sent(stub):
 def test_include_log_makes_a_multipart_answer_without_a_record(stub):
     response = client.post(
         "/translate",
-        files={"file": ("CTX000000003-1.alto.xml", _ALTO.encode("utf-8"), "application/xml")},
-        data={"source_lang": "cs", "include_log": "true"},
+        files={"file": ("CTX000000003-1.xml", _AMCR.encode("utf-8"), "application/xml")},
+        data={"source_lang": "cs", "include_log": "true", "xpaths": _XPATHS},
     )
     assert response.status_code == 200
     assert "multipart/mixed" in response.headers["content-type"]
     assert b'filename="CTX000000003-1_log.csv"' in response.content
     assert b".document.json" not in response.content
-
-
-def test_fast_align_reaches_the_alto_path(stub, monkeypatch):
-    seen = {}
-
-    def fake(**kwargs):
-        seen["fast_align"] = kwargs["args"].fast_align
-        Path(kwargs["output_file"]).write_text(_ALTO, encoding="utf-8")
-        return True, 0
-
-    monkeypatch.setattr(api_module, "process_single_file", fake)
-    _service("scan.alto.xml", _ALTO, fast_align=True, include_log=False, include_record=False)
-    assert seen["fast_align"] is True
 
 
 @pytest.mark.parametrize(
@@ -314,7 +278,7 @@ def test_xsd_validation_with_a_deployment_schema(stub, tmp_path, schema, strict,
         assert response.json().get("cause") == "xsd_validation_failed"
 
 
-@pytest.mark.parametrize("field", ["is_alto", "fast_align", "include_record"])
+@pytest.mark.parametrize("field", ["include_log", "include_record", "xsd_strict"])
 def test_a_query_boolean_that_cannot_be_read_is_refused(stub, field):
     response = client.post(
         f"/translate?{field}=ture",
@@ -330,30 +294,23 @@ def test_an_inherited_invalid_record_is_reported(stub):
     response = client.post(
         "/translate",
         files={
-            "file": ("CTX000000003-1.alto.xml", _ALTO.encode("utf-8"), "application/xml"),
+            "file": ("CTX000000003-1.xml", _AMCR.encode("utf-8"), "application/xml"),
             "document_json": ("CTX000000003.document.json", json.dumps(baseline).encode(), "application/json"),
         },
-        data={"source_lang": "cs", "response_format": "json"},
+        data={"source_lang": "cs", "response_format": "json", "xpaths": _XPATHS},
     )
     assert response.status_code == 200, response.text[:400]
     assert response.json().get("document_json_schema_error")
 
 
 def test_dash_o_with_one_file_names_the_translated_file(stub, monkeypatch, tmp_path):
-    source = tmp_path / "CTX000000003-1.alto.xml"
-    source.write_text(_ALTO, encoding="utf-8")
-    target = tmp_path / "result" / "page.xml"
+    source = tmp_path / "CTX000000003-1.xml"
+    source.write_text(_AMCR, encoding="utf-8")
+    target = tmp_path / "result" / "record.xml"
     target.parent.mkdir()
-    assert _cli(monkeypatch, str(source), "--source_lang", "cs", "-o", str(target)) == EXIT_OK
-    assert target.is_file()  # it used to become a directory named page.xml
-    assert b'CONTENT="EN"' in target.read_bytes()
-
-
-class _MergingStub(StubBackend):
-    """Translates a column of five cells with one repeated cell merged: four words for five lines."""
-
-    def translate(self, text, src_lang, tgt_lang="en"):
-        return "\n".join("EN:12 76 56 97" if line == "12 76 76 56 97" else f"EN {line}" for line in text.split("\n"))
+    assert _cli(monkeypatch, str(source), "--xpaths", "fields.txt", "--source_lang", "cs", "-o", str(target)) == EXIT_OK
+    assert target.is_file()  # it used to become a directory named record.xml
+    assert "EN Výzkum" in target.read_text(encoding="utf-8")
 
 
 def test_a_txt_in_a_folder_is_a_url_list_not_xml(stub, monkeypatch, tmp_path):
@@ -376,8 +333,8 @@ def test_a_batch_hands_back_one_record_per_document(stub, monkeypatch, tmp_path)
     """Each document's record goes back under its own name, with nothing added (record schema 2.0)."""
     folder = tmp_path / "in"
     folder.mkdir()
-    (folder / "A-1.alto.xml").write_text(_ALTO, encoding="utf-8")
-    (folder / "B-1.alto.xml").write_text(_ALTO, encoding="utf-8")
+    (folder / "A-1.xml").write_text(_AMCR, encoding="utf-8")
+    (folder / "B-1.xml").write_text(_AMCR, encoding="utf-8")
     sent = tmp_path / "sent"
     sent.mkdir()
     for doc_id in ("A-1", "B-1"):
@@ -387,9 +344,10 @@ def test_a_batch_hands_back_one_record_per_document(stub, monkeypatch, tmp_path)
     code = _cli(
         monkeypatch,
         str(folder),
-        "--alto",
+        "--xpaths",
+        "fields.txt",
         "--formats",
-        "alto.xml",
+        "xml",
         "--source_lang",
         "cs",
         "-o",
@@ -411,19 +369,22 @@ def test_a_batch_hands_back_one_record_per_document(stub, monkeypatch, tmp_path)
 def test_one_record_file_for_a_batch_is_refused(stub, monkeypatch, tmp_path, flag):
     folder = tmp_path / "in"
     folder.mkdir()
-    (folder / "A-1.alto.xml").write_text(_ALTO, encoding="utf-8")
+    (folder / "A-1.xml").write_text(_AMCR, encoding="utf-8")
     record = tmp_path / "one.document.json"
     record.write_text("{}", encoding="utf-8")
     code = _cli(
-        monkeypatch, str(folder), "--alto", "--formats", "alto.xml", "-o", str(tmp_path / "out"), flag, str(record)
+        monkeypatch,
+        str(folder),
+        "--xpaths",
+        "fields.txt",
+        "--formats",
+        "xml",
+        "-o",
+        str(tmp_path / "out"),
+        flag,
+        str(record),
     )
     assert code == EXIT_USAGE
-
-
-def test_a_record_without_targets_fails_only_that_file(stub, monkeypatch, tmp_path):
-    record = tmp_path / "record.xml"
-    record.write_text(_AMCR, encoding="utf-8")
-    assert _cli(monkeypatch, str(record), "--source_lang", "cs", "-o", str(tmp_path / "out")) == EXIT_FAILED
 
 
 def test_both_entry_points_record_the_same_run_keys(stub, monkeypatch):
@@ -433,8 +394,6 @@ def test_both_entry_points_record_the_same_run_keys(stub, monkeypatch):
         source_lang="cs",
         target_lang="en",
         formats="xml",
-        alto=False,
-        mode_explicit=False,
         backend="lindat",
         xpaths=None,
         xsd=None,
@@ -450,7 +409,6 @@ def test_both_entry_points_record_the_same_run_keys(stub, monkeypatch):
             translator=stub,
             source_lang="cs",
             target_lang="en",
-            mode="detect",
             output_mode="replace",
             allowed_languages=frozenset({"cs", "en"}),
         )
@@ -538,7 +496,6 @@ def test_an_xsd_url_is_recorded_as_given():
         translator=StubBackend(),
         source_lang="cs",
         target_lang="en",
-        mode="metadata",
         output_mode="replace",
         xsd=url,
         allowed_languages=frozenset({"cs", "en"}),

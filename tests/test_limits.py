@@ -18,13 +18,12 @@ from lxml import etree
 
 from atrium_limits import ContentLimitError, LimitNotes
 from processors.chunking import chunk_for_translation
-from processors.ct2_translator import CT2Translator
 from processors.limit_notes import collecting, note
 from processors.llm_translator import LLMTranslator
 from processors.translator import DegenerateTranslationError
 from service.api import _safe_file_name, app
 from tool_limits import LIMITS, TRANSLATION_CHUNK_CHARS
-from utils import _alto_document_text, _metadata_record_text, _rerun_flagged_metadata, _SourceLanguages
+from utils import _metadata_record_text, _rerun_flagged_metadata, _SourceLanguages
 
 client = TestClient(app)
 
@@ -95,23 +94,6 @@ def test_a_long_segment_is_recorded_as_sampled(monkeypatch):
     assert identifier.max_chars == [50], "the segment window reaches the identifier"
     [entry] = notes.as_list()
     assert (entry["limit"], entry["effect"], entry["count"]) == ("lang_id_segment_chars", "sampled", 1)
-
-
-def test_a_long_alto_document_is_recorded_as_sampled(monkeypatch):
-    monkeypatch.setenv("LANG_ID_DOCUMENT_CHARS", "30")
-    strings = "".join(f'<String CONTENT="slovo{i}"/>' for i in range(20))
-    root = etree.fromstring(f"<alto><Layout><TextLine>{strings}</TextLine></Layout></alto>".encode())
-    with collecting() as notes:
-        text = _alto_document_text(root)
-    assert 30 <= len(text) < 40
-    assert notes.as_list()[0]["limit"] == "lang_id_document_chars"
-
-
-def test_an_alto_document_that_fits_is_not_recorded():
-    root = etree.fromstring(b'<alto><Layout><TextLine><String CONTENT="dobry"/></TextLine></Layout></alto>')
-    with collecting() as notes:
-        assert _alto_document_text(root) == "dobry"
-    assert notes.as_list() == []
 
 
 def test_a_long_metadata_record_is_recorded_as_sampled(monkeypatch):
@@ -249,7 +231,7 @@ def test_a_split_field_reaches_the_response_header_through_the_real_pipeline(mon
         response = TestClient(api.app).post(
             "/translate",
             files={"file": ("record.xml", body.encode(), "application/xml")},
-            data={"is_alto": "false", "source_lang": "cs", "output_mode": "replace", "xpaths": xpaths},
+            data={"source_lang": "cs", "output_mode": "replace", "xpaths": xpaths},
         )
     assert response.status_code == 200, response.content[:300]
     assert "translation_chunk_chars=split:" in response.headers["x-atrium-limits-applied"]
@@ -292,53 +274,6 @@ def test_an_llm_glossary_over_the_cap_is_recorded(monkeypatch):
     assert notes.as_list()[0]["limit"] == "llm_max_glossary_terms"
 
 
-class _Sp:
-    def encode(self, text, out_type=str):
-        return text.split()
-
-    def decode(self, tokens):
-        return " ".join(tokens)
-
-
-class _Hyp:
-    def __init__(self, tokens):
-        self.hypotheses = [tokens]
-
-
-class _Engine:
-    def __init__(self):
-        self.calls = []
-
-    def translate_batch(self, batch, **kwargs):
-        self.calls.append((len(batch[0]), kwargs))
-        return [_Hyp(list(batch[0]))]
-
-
-def _ct2():
-    backend = CT2Translator(model_dir="/tmp/fake", family="opus")
-    backend._sp, backend._engine = _Sp(), _Engine()
-    backend._guard = lambda source, translated: None
-    return backend
-
-
-def test_ct2_input_over_the_limit_is_re_split_not_truncated(monkeypatch):
-    monkeypatch.setenv("CT2_MAX_INPUT_TOKENS", "16")
-    backend = _ct2()
-    text = " ".join(f"slovo{i}" for i in range(40))
-    with collecting() as notes:
-        out = backend._translate_nmt(text, "cs", "en")
-    assert out.split() == text.split(), "every word was translated; none was dropped"
-    assert all(n <= 16 for n, _ in backend._engine.calls)
-    assert all(kw["max_input_length"] == 16 for _, kw in backend._engine.calls)
-    assert notes.as_list()[0]["limit"] == "ct2_max_input_tokens"
-
-
-def test_ct2_output_at_the_decoding_cap_is_not_used(monkeypatch):
-    monkeypatch.setenv("CT2_MAX_DECODING_TOKENS", "3")
-    with pytest.raises(DegenerateTranslationError, match="CT2_MAX_DECODING_TOKENS=3"):
-        _ct2()._translate_nmt("jedna dva tri ctyri", "cs", "en")
-
-
 # ── the service ──────────────────────────────────────────────────────────────────────────
 
 
@@ -358,11 +293,16 @@ def _fake_models():
     return {"translator": translator, "identifier": MagicMock()}
 
 
+#: A metadata record and its field list, for the service tests that mock the translation.
+_RECORD = b'<amcr:amcr xmlns:amcr="https://api.aiscr.cz/schema/amcr/2.2/"/>'
+_FORM = {"xpaths": "//amcr:amcr/amcr:nazev"}
+
+
 def _process_noting_a_sample(file_path=None, output_file=None, _logger=None, **kwargs):
     notes = LimitNotes()
     notes.note("lang_id_document_chars", "sampled", 1, "first 20000 characters — příliš dlouhý", value=20000)
     _logger.note_limits(notes)
-    output_file.write_bytes(b"<alto/>")
+    output_file.write_bytes(_RECORD)
     return True, 0
 
 
@@ -371,8 +311,8 @@ def test_limits_applied_reach_the_response_header(_mock):
     with patch("service.api.models", _fake_models()):
         response = client.post(
             "/translate",
-            files={"file": ("page.alto.xml", b"<alto/>", "application/xml")},
-            data={"is_alto": "true"},
+            files={"file": ("record.xml", _RECORD, "application/xml")},
+            data=_FORM,
         )
     assert response.status_code == 200
     assert response.headers["x-atrium-limits-applied"] == "lang_id_document_chars=sampled:1"
@@ -382,7 +322,7 @@ def test_limits_applied_reach_the_response_header(_mock):
 def test_the_multipart_response_carries_limits_applied_json(mock_process):
     def process(file_path=None, output_file=None, args=None, _logger=None, **kwargs):
         _process_noting_a_sample(file_path, output_file, _logger)
-        args.document_json_out.write_text(json.dumps({"doc_id": "page"}), encoding="utf-8")
+        args.document_json_out.write_text(json.dumps({"doc_id": "record"}), encoding="utf-8")
         return True, 0
 
     mock_process.side_effect = process
@@ -390,10 +330,10 @@ def test_the_multipart_response_carries_limits_applied_json(mock_process):
         response = client.post(
             "/translate",
             files={
-                "file": ("page.alto.xml", b"<alto/>", "application/xml"),
-                "document_json": ("seed.json", b'{"doc_id": "page"}', "application/json"),
+                "file": ("record.xml", _RECORD, "application/xml"),
+                "document_json": ("seed.json", b'{"doc_id": "record"}', "application/json"),
             },
-            data={"is_alto": "true"},
+            data=_FORM,
         )
     assert response.status_code == 200
     part = response.content.split(b'filename="limits_applied.json"\r\n\r\n', 1)[1].split(b"\r\n--", 1)[0]
@@ -404,9 +344,9 @@ def test_the_multipart_response_carries_limits_applied_json(mock_process):
 @pytest.mark.parametrize(
     "given, expected",
     [
-        ("page.alto.xml", "page.alto.xml"),
-        ("../../etc/page.alto.xml", "page.alto.xml"),
-        ("..\\..\\page.alto.xml", "page.alto.xml"),
+        ("record.xml", "record.xml"),
+        ("../../etc/record.xml", "record.xml"),
+        ("..\\..\\record.xml", "record.xml"),
         ("..", None),
         ("", None),
         ("a\nb.xml", None),
@@ -423,18 +363,18 @@ def test_an_upload_name_cannot_climb_out_of_the_work_dir(mock_process):
 
     def process(file_path=None, output_file=None, **kwargs):
         seen["input"] = file_path
-        output_file.write_bytes(b"<alto/>")
+        output_file.write_bytes(_RECORD)
         return True, 0
 
     mock_process.side_effect = process
     with patch("service.api.models", _fake_models()):
         response = client.post(
             "/translate",
-            files={"file": ("../../escape.alto.xml", b"<alto/>", "application/xml")},
-            data={"is_alto": "true"},
+            files={"file": ("../../escape.xml", _RECORD, "application/xml")},
+            data=_FORM,
         )
     assert response.status_code == 200
-    assert seen["input"].name == "escape.alto.xml"
+    assert seen["input"].name == "escape.xml"
     assert seen["input"].parent.name != "etc" and ".." not in seen["input"].parts
 
 
@@ -442,8 +382,8 @@ def test_an_oversized_upload_gets_the_harmonised_body(monkeypatch):
     monkeypatch.setenv("MAX_UPLOAD_MB", "0.001")
     response = client.post(
         "/translate",
-        files={"file": ("page.alto.xml", b"x" * 5000, "application/xml")},
-        data={"is_alto": "true"},
+        files={"file": ("record.xml", b"x" * 5000, "application/xml")},
+        data=_FORM,
     )
     assert response.status_code == 413
     body = response.json()

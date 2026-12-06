@@ -7,8 +7,8 @@
     "fails too. Run it locally with: python ../atrium-project/tools/ci/image_closure.py",
     "--repo-root . --worktree",
     "The pilot pins `-api`; `base` is the batch CLI of the same stage (main.py), published,",
-    "never pinned. processors/ct2_translator.py and llm_translator.py are the selectable",
-    "backends (TRANSLATION_BACKEND); the default is LINDAT."
+    "never pinned. processors/llm_translator.py is the selectable alternative backend",
+    "(TRANSLATION_BACKEND); the default is LINDAT."
   ],
   "image": "ghcr.io/ufal/atrium-translator-api",
   "target": "api",
@@ -21,7 +21,6 @@
     "tool_limits.py",
     "processors/backend.py",
     "processors/chunking.py",
-    "processors/ct2_translator.py",
     "processors/http_retry.py",
     "processors/identifier.py",
     "processors/language.py",

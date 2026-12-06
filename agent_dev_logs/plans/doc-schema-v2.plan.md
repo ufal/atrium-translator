@@ -1,5 +1,7 @@
 # Strategy — [atrium-project#84](https://github.com/ufal/atrium-project/issues/84) (doc-schema-v2): the translator's metadata-en job
 
+> _**Refreshed 2026-12-06**: the synthetic ALTO page, its outputs and the ALTO option moved to the `research` branch (the research split); the three invented records and their metadata outputs stay._
+>
 > _**Refreshed 2026-11-30** (Status — 11-30: synthetic samples, the defaults, invalid XPaths refused, the paradata file names)._
 >
 > _**Refreshed 2026-11-29**: Status — 11-29 (the command line aligned with the service once more, #68; the skill branch, #69; in review)._

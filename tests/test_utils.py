@@ -4,7 +4,6 @@ tests/test_utils.py
 Unit tests for utils.py:
   - validate_xml_with_xsd
   - process_metadata_xml
-  - process_alto_xml
 
 Design notes
 ------------
@@ -18,17 +17,15 @@ Design notes
 """
 
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 from lxml import etree
 
-from utils import load_xsd, process_alto_xml, process_metadata_xml, validate_xml_with_xsd
+from utils import load_xsd, process_metadata_xml, validate_xml_with_xsd
 
 # ── constants shared across test classes ─────────────────────────────────────
 
 AMCR_NS = "https://api.aiscr.cz/schema/amcr/2.2/"
-ALTO_NS = "http://www.loc.gov/standards/alto/ns-v2#"
 
 # XPaths that match the sample_amcr.xml fixture
 XPATH_POPIS = "//amcr:amcr/amcr:dokument/amcr:popis"
@@ -209,140 +206,3 @@ class TestProcessAmcrXml:
             amcr_xml_file, out, [XPATH_POPIS, XPATH_POZNAM], mock_translator, "cs", "en", csv_writer=writer
         )
         assert len(rows) == 2
-
-
-# ════════════════════════════════════════════════════════════════════════════
-# process_alto_xml
-# ════════════════════════════════════════════════════════════════════════════
-
-
-class TestProcessAltoXml:
-    """
-    Tests for process_alto_xml(input_path, output_path, translator,
-                                src_lang, tgt_lang, csv_writer, identifier).
-    """
-
-    # ── translation ──────────────────────────────────────────────────────────
-
-    def test_translator_called_twice_per_page_due_to_batching(self, alto_xml_file, tmp_path, mock_translator):
-        """
-        sample.alto.xml has 1 TextBlock containing 2 TextLines.
-        Due to the Page-Level Batching optimization, it will call translate():
-        1 time for the batch of all blocks + 1 time for the batch of all lines = 2 calls total.
-        """
-        out = tmp_path / "out.xml"
-        process_alto_xml(alto_xml_file, out, mock_translator, "cs", "en")
-        assert mock_translator.translate.call_count == 2
-
-    def test_concatenated_block_text_passed_to_translator(self, alto_xml_file, tmp_path, mock_translator):
-        out = tmp_path / "out.xml"
-        process_alto_xml(alto_xml_file, out, mock_translator, "cs", "en")
-        first_call_text = mock_translator.translate.call_args_list[0][0][0]
-        assert "Dobrý" in first_call_text
-        assert "den" in first_call_text
-
-    def test_translated_words_written_back_to_string_content(self, tmp_path):
-        alto_xml = (
-            f'<?xml version="1.0" encoding="UTF-8"?>'
-            f'<alto xmlns="{ALTO_NS}"><Layout><Page ID="P1" WIDTH="100" HEIGHT="100">'
-            f'<PrintSpace><TextBlock ID="TB1"><TextLine ID="L1">'
-            f'<String ID="S1" CONTENT="a" />'
-            f'<String ID="S2" CONTENT="b" />'
-            f'<String ID="S3" CONTENT="c" />'
-            f"</TextLine></TextBlock></PrintSpace></Page></Layout></alto>"
-        )
-        src = tmp_path / "three.xml"
-        dst = tmp_path / "three_out.xml"
-        src.write_text(alto_xml, encoding="utf-8")
-
-        t = MagicMock()
-        t.translate.return_value = "alpha beta gamma"
-        process_alto_xml(src, dst, t, "cs", "en")
-
-        root = etree.parse(str(dst)).getroot()
-        contents = [s.get("CONTENT") for s in root.findall(f".//{{{ALTO_NS}}}String")]
-        assert contents == ["alpha", "beta", "gamma"]
-
-    def test_greedy_token_redistribution_crams_remainder_in_last_element(self, tmp_path):
-        alto_xml = (
-            f'<?xml version="1.0" encoding="UTF-8"?>'
-            f'<alto xmlns="{ALTO_NS}"><Layout><Page ID="P1" WIDTH="100" HEIGHT="100">'
-            f'<PrintSpace><TextBlock ID="TB1"><TextLine ID="L1">'
-            f'<String ID="S1" CONTENT="x" />'
-            f'<String ID="S2" CONTENT="y" />'
-            f"</TextLine></TextBlock></PrintSpace></Page></Layout></alto>"
-        )
-        src = tmp_path / "two.xml"
-        dst = tmp_path / "two_out.xml"
-        src.write_text(alto_xml, encoding="utf-8")
-
-        t = MagicMock()
-        t.translate.return_value = "one two three"
-        process_alto_xml(src, dst, t, "cs", "en")
-
-        root = etree.parse(str(dst)).getroot()
-        contents = [s.get("CONTENT") for s in root.findall(f".//{{{ALTO_NS}}}String")]
-        assert contents == ["one", "two three"]
-
-    def test_empty_string_elements_when_translation_is_shorter(self, tmp_path):
-        alto_xml = (
-            f'<?xml version="1.0" encoding="UTF-8"?>'
-            f'<alto xmlns="{ALTO_NS}"><Layout><Page ID="P1" WIDTH="100" HEIGHT="100">'
-            f'<PrintSpace><TextBlock ID="TB1"><TextLine ID="L1">'
-            f'<String ID="S1" CONTENT="x" />'
-            f'<String ID="S2" CONTENT="y" />'
-            f'<String ID="S3" CONTENT="z" />'
-            f"</TextLine></TextBlock></PrintSpace></Page></Layout></alto>"
-        )
-        src = tmp_path / "three.xml"
-        dst = tmp_path / "three_out.xml"
-        src.write_text(alto_xml, encoding="utf-8")
-
-        t = MagicMock()
-        t.translate.return_value = "one"
-        process_alto_xml(src, dst, t, "cs", "en")
-
-        root = etree.parse(str(dst)).getroot()
-        contents = [s.get("CONTENT") for s in root.findall(f".//{{{ALTO_NS}}}String")]
-        assert contents == ["one", "", ""]
-
-    # ── CSV logging ───────────────────────────────────────────────────────────
-
-    def test_csv_row_written_per_text_line(self, alto_xml_file, tmp_path, mock_translator, csv_sink):
-        writer, rows = csv_sink
-        out = tmp_path / "out.xml"
-        process_alto_xml(alto_xml_file, out, mock_translator, "cs", "en", csv_writer=writer)
-        assert len(rows) == 2
-
-    def test_csv_row_contains_line_id_in_correct_column(self, alto_xml_file, tmp_path, mock_translator, csv_sink):
-        writer, rows = csv_sink
-        out = tmp_path / "out.xml"
-        process_alto_xml(alto_xml_file, out, mock_translator, "cs", "en", csv_writer=writer)
-        line_ids = [row[2] for row in rows]
-        assert "L1" in line_ids
-        assert "L2" in line_ids
-
-    def test_csv_row_contains_page_number(self, alto_xml_file, tmp_path, mock_translator, csv_sink):
-        writer, rows = csv_sink
-        out = tmp_path / "out.xml"
-        process_alto_xml(alto_xml_file, out, mock_translator, "cs", "en", csv_writer=writer)
-        assert all(row[1] == 1 for row in rows)
-
-    # ── language detection ────────────────────────────────────────────────────
-
-    def test_auto_src_lang_invokes_identifier_per_block(
-        self, alto_xml_file, tmp_path, mock_translator, mock_identifier
-    ):
-        out = tmp_path / "out.xml"
-        process_alto_xml(alto_xml_file, out, mock_translator, "auto", "en", identifier=mock_identifier)
-        # Once for the document (the context short blocks inherit), once for its one block.
-        assert mock_identifier.candidates.call_count == 2
-
-    # ── edge case ─────────────────────────────────────────────────────────────
-
-    def test_output_file_is_parseable_xml(self, alto_xml_file, tmp_path, mock_translator):
-        out = tmp_path / "out.xml"
-        process_alto_xml(alto_xml_file, out, mock_translator, "cs", "en")
-        assert out.exists()
-        tree = etree.parse(str(out))
-        assert tree.getroot() is not None

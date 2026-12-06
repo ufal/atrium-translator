@@ -11,7 +11,7 @@ The gap this closes, in the words of the workflow that failed to catch it
 
 Everything here runs the real path: the real FastAPI handler, the real
 `process_single_file`, the real `LindatTranslator`, the real chunker, the real
-ALTO reconstruction and the real paradata write. Nothing is patched except the
+metadata writer and the real paradata write. Nothing is patched except the
 two endpoint URLs, which atrium-project#63 made attachable for exactly this
 reason — so the substitution is a supported configuration rather than a
 test seam.
@@ -40,26 +40,26 @@ from tests.integration.stub_lindat import TOKEN_SUFFIX, StubLindat  # noqa: E402
 # push and PR, in .github/workflows/integration.yml's own job.
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
 
-_ALTO = """<?xml version="1.0" encoding="UTF-8"?>
-<alto xmlns="http://www.loc.gov/standards/alto/ns-v2#">
-  <Layout>
-    <Page ID="P1" PHYSICAL_IMG_NR="1" WIDTH="1200" HEIGHT="1600">
-      <PrintSpace HPOS="0" VPOS="0" WIDTH="1200" HEIGHT="1600">
-        <TextBlock ID="B1" HPOS="100" VPOS="100" WIDTH="800" HEIGHT="200">
-          <TextLine ID="L1" HPOS="100" VPOS="100" WIDTH="800" HEIGHT="40">
-            <String ID="S1" CONTENT="Archeologicky" HPOS="100" VPOS="100" WIDTH="300" HEIGHT="40"/>
-            <String ID="S2" CONTENT="vyzkum" HPOS="420" VPOS="100" WIDTH="200" HEIGHT="40"/>
-          </TextLine>
-          <TextLine ID="L2" HPOS="100" VPOS="160" WIDTH="800" HEIGHT="40">
-            <String ID="S3" CONTENT="lokalita" HPOS="100" VPOS="160" WIDTH="250" HEIGHT="40"/>
-            <String ID="S4" CONTENT="Praha" HPOS="370" VPOS="160" WIDTH="180" HEIGHT="40"/>
-          </TextLine>
-        </TextBlock>
-      </PrintSpace>
-    </Page>
-  </Layout>
-</alto>
+_RECORD = """<?xml version="1.0" encoding="UTF-8"?>
+<amcr:amcr xmlns:amcr="https://api.aiscr.cz/schema/amcr/2.2/">
+  <amcr:nazev>Archeologicky vyzkum</amcr:nazev>
+  <amcr:popis>Lokalita Praha
+dva radky popisu</amcr:popis>
+</amcr:amcr>
 """
+
+#: The fields /translate translates, sent with every request (D34).
+_FORM = {"xpaths": "//amcr:amcr/amcr:nazev\n//amcr:amcr/amcr:popis"}
+_PARAMS = {"source_lang": "cs", "target_lang": "en"}
+
+
+def _post(client):
+    return client.post(
+        "/translate",
+        files={"file": ("C-TX-000000101.xml", _RECORD.encode("utf-8"), "application/xml")},
+        params=_PARAMS,
+        data=_FORM,
+    )
 
 
 LIVE = os.environ.get("ATRIUM_LIVE_BACKEND", "").strip().lower() in ("1", "true", "yes", "on")
@@ -119,23 +119,18 @@ def stubbed_backend(monkeypatch):
             yield client, stub
 
 
-def test_translate_returns_translated_alto(stubbed_backend):
+def test_translate_returns_the_translated_record(stubbed_backend):
     """The end-to-end path this repo had no coverage for at all."""
     client, stub = stubbed_backend
 
-    response = client.post(
-        "/translate",
-        files={"file": ("sample.alto.xml", _ALTO.encode("utf-8"), "application/xml")},
-        params={"source_lang": "cs", "target_lang": "en", "is_alto": "true"},
-    )
+    response = _post(client)
 
     assert response.status_code == 200, f"/translate failed: {response.status_code} {response.text[:500]}"
 
     body = response.content.decode("utf-8")
-    assert "<alto" in body, "response is not ALTO XML"
-    # Every String must still be there — reconstruction preserves geometry.
-    for string_id in ("S1", "S2", "S3", "S4"):
-        assert f'ID="{string_id}"' in body, f"{string_id} was lost in reconstruction"
+    assert "<amcr:amcr" in body, "response is not the record"
+    for field in ("nazev", "popis"):
+        assert f"<amcr:{field}>" in body, f"{field} was lost"
 
 
 @pytest.mark.skipif(LIVE, reason="call recording is a property of the stub, not of LINDAT")
@@ -143,11 +138,7 @@ def test_the_request_actually_reached_the_backend(stubbed_backend):
     """Guards against a green test that never made a call (the original failure shape)."""
     client, stub = stubbed_backend
 
-    client.post(
-        "/translate",
-        files={"file": ("sample.alto.xml", _ALTO.encode("utf-8"), "application/xml")},
-        params={"source_lang": "cs", "target_lang": "en", "is_alto": "true"},
-    )
+    _post(client)
 
     translation_calls = [c for c in stub.calls if c[0] == "POST" and "/models/" in c[1]]
     assert translation_calls, (
@@ -158,47 +149,35 @@ def test_the_request_actually_reached_the_backend(stubbed_backend):
 
 @pytest.mark.skipif(LIVE, reason="the marker is the stub's; real output carries a real translation")
 def test_output_content_came_through_the_backend(stubbed_backend):
-    """The CONTENT attributes must carry the stub's marker, not the source text.
+    """The fields must carry the stub's marker, not the source text.
 
     Asserting only on HTTP 200 is what let the original defect look fine for so
     long: a handler can answer 200 with the document it was handed.
     """
     client, stub = stubbed_backend
 
-    response = client.post(
-        "/translate",
-        files={"file": ("sample.alto.xml", _ALTO.encode("utf-8"), "application/xml")},
-        params={"source_lang": "cs", "target_lang": "en", "is_alto": "true"},
-    )
+    response = _post(client)
     body = response.content.decode("utf-8")
 
     assert TOKEN_SUFFIX in body, (
-        "the returned ALTO carries none of the stub's per-token marker "
+        "the returned record carries none of the stub's per-token marker "
         f"({TOKEN_SUFFIX}), so nothing was actually translated — the document came "
         "back as it went in"
     )
 
 
-def test_every_string_keeps_content_after_reconstruction(stubbed_backend):
-    """No String may come back empty.
-
-    The token realignment redistributes translated tokens onto the original
-    String geometry. If the token count shifts, the surplus lands on one element
-    and the last one is left blank — silent text loss in a document that still
-    validates as ALTO. Worth asserting directly: it is how a stub bug was first
-    mistaken for a reconstruction bug here.
-    """
+def test_a_multi_line_field_keeps_its_lines(stubbed_backend):
+    """A field with a line break comes back with every line translated: the reply is mapped back
+    by its lines, so a lost line would leave the field short — silent text loss in a record that
+    still validates."""
     client, _ = stubbed_backend
 
-    response = client.post(
-        "/translate",
-        files={"file": ("sample.alto.xml", _ALTO.encode("utf-8"), "application/xml")},
-        params={"source_lang": "cs", "target_lang": "en", "is_alto": "true"},
-    )
+    response = _post(client)
     body = response.content.decode("utf-8")
 
-    empty = re.findall(r'<String ID="([^"]+)" CONTENT=""', body)
-    assert not empty, f"reconstruction left these String elements empty: {empty}"
+    (popis,) = re.findall(r"<amcr:popis>(.*?)</amcr:popis>", body, flags=re.S)
+    assert len(popis.split("\n")) == 2, popis
+    assert all(line.strip() for line in popis.split("\n")), f"a line came back empty: {popis!r}"
 
 
 def test_health_and_ready_are_live_with_a_stubbed_backend(stubbed_backend):
@@ -247,11 +226,7 @@ def test_paradata_records_the_endpoint_actually_used(stubbed_backend):
     """
     client, stub = stubbed_backend
 
-    client.post(
-        "/translate",
-        files={"file": ("sample.alto.xml", _ALTO.encode("utf-8"), "application/xml")},
-        params={"source_lang": "cs", "target_lang": "en", "is_alto": "true"},
-    )
+    _post(client)
 
     import processors.translator as translator_module
 

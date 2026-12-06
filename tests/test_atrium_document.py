@@ -82,8 +82,8 @@ def test_rule_1_and_2_baseline_in_record_out_and_own_block_only(tmp_path, baseli
 def test_the_translator_writes_no_block_into_the_record(tmp_path, mock_translator):
     """Record schema 2.0 (atrium-project#84): the translator leaves the document chain. A record
     sent with the file comes back with nothing added: the same blocks, under its own doc_id."""
-    input_file = tmp_path / "CTX08.alto.xml"
-    input_file.write_text(_alto_xml_source(), encoding="utf-8")
+    input_file = tmp_path / "CTX08.xml"
+    input_file.write_text(_record_xml_source(), encoding="utf-8")
     baseline = tmp_path / "CTX08.document.json"
     sent = {
         "schema_version": "2.0",
@@ -101,8 +101,8 @@ def test_the_translator_writes_no_block_into_the_record(tmp_path, mock_translato
 
 def test_no_record_is_written_when_none_was_sent(tmp_path, mock_translator):
     """Rule 3 no longer applies: a standalone translation has no block to write, so no record."""
-    input_file = tmp_path / "CTX09.alto.xml"
-    input_file.write_text(_alto_xml_source(), encoding="utf-8")
+    input_file = tmp_path / "CTX09.xml"
+    input_file.write_text(_record_xml_source(), encoding="utf-8")
 
     success, out_dir = _run_process_single_file(tmp_path, input_file, mock_translator)
 
@@ -129,7 +129,7 @@ def test_rule_6_unknown_blocks_preserved(tmp_path, baseline_json, mock_paradata)
     assert result["unknown_future_block"]["key"] == "value"
 
 
-# ── P0.5 regression: process_metadata_xml/process_alto_xml's actual `translations`
+# ── P0.5 regression: process_metadata_xml's actual `translations`
 # shape, not just the generic DocumentRecord primitive above ──────────────────────
 
 
@@ -151,16 +151,6 @@ def test_process_metadata_xml_reports_its_facts(amcr_xml_file, tmp_path, mock_tr
     )
     # Exact equality on purpose: a silent extra key here is what this test exists to catch.
     assert facts == {"source_lang": "cs", "target_lang": "en", "backend": "lindat", "output_mode": "replace"}
-
-
-def test_process_alto_xml_reports_its_facts(alto_xml_file, tmp_path, mock_translator):
-    from utils import process_alto_xml
-
-    facts = {}
-    process_alto_xml(
-        alto_xml_file, tmp_path / "out.alto.xml", mock_translator, "cs", "en", facts=facts, backend="ctranslate2"
-    )
-    assert facts == {"source_lang": "cs", "target_lang": "en", "backend": "ctranslate2", "output_mode": "replace"}
 
 
 def test_the_facts_carry_no_field_text(amcr_xml_file, tmp_path, mock_translator):
@@ -217,22 +207,13 @@ def _make_logger(tmp_path) -> ParadataLogger:
     return ParadataLogger("translator", {}, paradata_dir=str(para_dir))
 
 
-def _alto_xml_source() -> str:
+#: The field the record below carries, as a run's field list names it.
+_XPATH = "//amcr:amcr/amcr:nazev"
+
+
+def _record_xml_source() -> str:
     return """<?xml version="1.0" encoding="UTF-8"?>
-<alto xmlns="http://www.loc.gov/standards/alto/ns-v2#">
-  <Layout>
-    <Page ID="P1" PHYSICAL_IMG_NR="1" WIDTH="1000" HEIGHT="1000">
-      <PrintSpace>
-        <TextBlock ID="TB1">
-          <TextLine ID="L1">
-            <String ID="S1" CONTENT="Dobrý"/>
-            <String ID="S2" CONTENT="den"/>
-          </TextLine>
-        </TextBlock>
-      </PrintSpace>
-    </Page>
-  </Layout>
-</alto>
+<amcr:amcr xmlns:amcr="https://api.aiscr.cz/schema/amcr/2.2/"><amcr:nazev>Dobrý den</amcr:nazev></amcr:amcr>
 """
 
 
@@ -245,8 +226,6 @@ def _run_process_single_file(tmp_path, input_file, mock_translator, baseline=Non
     args = argparse.Namespace(
         source_lang="cs",
         target_lang="en",
-        alto=True,
-        fast_align=False,
         xsd=None,
         backend="lindat",
         document_json=baseline,
@@ -258,7 +237,7 @@ def _run_process_single_file(tmp_path, input_file, mock_translator, baseline=Non
         args=args,
         translator=mock_translator,
         identifier=None,
-        xpaths_list=[],
+        xpaths_list=[_XPATH],
         _logger=_make_logger(tmp_path),
     )
     return success, out_dir
@@ -272,8 +251,8 @@ def test_process_single_file_keeps_an_embedded_dot_in_the_doc_id(tmp_path, mock_
     document no other stage in the pipeline had ever seen — while still carrying the upstream
     blocks, which makes the fork invisible in the output.
     """
-    input_file = tmp_path / f"{MULTI_DOT_DOC_ID}.alto.xml"
-    input_file.write_text(_alto_xml_source(), encoding="utf-8")
+    input_file = tmp_path / f"{MULTI_DOT_DOC_ID}.xml"
+    input_file.write_text(_record_xml_source(), encoding="utf-8")
 
     baseline = tmp_path / f"{MULTI_DOT_DOC_ID}.document.json"
     baseline.write_text(
@@ -306,17 +285,17 @@ def test_process_single_file_keeps_an_embedded_dot_in_the_doc_id(tmp_path, mock_
 
 def test_direct_utils_callers_still_get_a_canonical_csv_doc_id(tmp_path, mock_translator, csv_sink):
     """
-    The `doc_id=` parameter is how main.py hands its one derivation down, but process_alto_xml
+    The `doc_id=` parameter is how main.py hands its one derivation down, but process_metadata_xml
     is also called directly (unit tests, any future caller). That fallback must go through
     canonical_doc_id() too — not back to a hand-rolled split.
     """
-    from utils import process_alto_xml
+    from utils import process_metadata_xml
 
     writer, rows = csv_sink
-    input_file = tmp_path / f"{MULTI_DOT_DOC_ID}.alto.xml"
-    input_file.write_text(_alto_xml_source(), encoding="utf-8")
+    input_file = tmp_path / f"{MULTI_DOT_DOC_ID}.xml"
+    input_file.write_text(_record_xml_source(), encoding="utf-8")
 
-    process_alto_xml(input_file, tmp_path / "out.alto.xml", mock_translator, "cs", "en", csv_writer=writer)
+    process_metadata_xml(input_file, tmp_path / "out.xml", [_XPATH], mock_translator, "cs", "en", csv_writer=writer)
 
     assert rows and all(row[0] == MULTI_DOT_DOC_ID for row in rows)
 
@@ -331,17 +310,16 @@ def test_direct_utils_callers_still_get_a_canonical_csv_doc_id(tmp_path, mock_tr
 #     "work/doc_json/3_translate.json": "CTX000000003-1"   ← this repo
 #     "work/doc_json/4_nlp.json":      "CTX000000003"
 #
-# The translator is the one stage whose input is never the original document: alto-postprocess
-# hands it `PAGE_ALTO/<doc>/<doc>-1.alto.xml`, so canonical_doc_id() answers `<doc>-1` — right
-# about the FILE, wrong about the RECORD. Nothing was mis-derived and nothing was dropped; the
-# record simply arrived under a key no other stage would look up again.
+# A file named for a part of a document (`<doc>-1.xml`) makes canonical_doc_id() answer
+# `<doc>-1` — right about the FILE, wrong about the RECORD. Nothing was mis-derived and nothing
+# was dropped; the record simply arrived under a key no other stage would look up again.
 
 PAGE_SPLIT_DOC_ID = "CTX000000003"
 PAGE_SPLIT_FILE_KEY = f"{PAGE_SPLIT_DOC_ID}-1"
 
 
 def _page_split_baseline(tmp_path):
-    """What alto-postprocess hands the translator: a record already keyed on the DOCUMENT."""
+    """A record already keyed on the DOCUMENT, sent with a file named for a part of it."""
     baseline = tmp_path / f"{PAGE_SPLIT_DOC_ID}.document.json"
     baseline.write_text(
         json.dumps(
@@ -360,8 +338,8 @@ def _page_split_baseline(tmp_path):
 
 def test_page_split_input_inherits_the_documents_doc_id(tmp_path, mock_translator):
     """A page of a document is filed under the DOCUMENT's key, and the record goes back under it."""
-    input_file = tmp_path / f"{PAGE_SPLIT_FILE_KEY}.alto.xml"
-    input_file.write_text(_alto_xml_source(), encoding="utf-8")
+    input_file = tmp_path / f"{PAGE_SPLIT_FILE_KEY}.xml"
+    input_file.write_text(_record_xml_source(), encoding="utf-8")
 
     success, out_dir = _run_process_single_file(
         tmp_path, input_file, mock_translator, baseline=_page_split_baseline(tmp_path)
@@ -391,8 +369,8 @@ def test_page_split_input_without_a_baseline_keeps_the_file_key(tmp_path, mock_t
     is a legal document name, so a filename rule cannot tell a page label from a document's own
     last segment. With no baseline there is nothing to inherit and the file key stands.
     """
-    input_file = tmp_path / f"{PAGE_SPLIT_FILE_KEY}.alto.xml"
-    input_file.write_text(_alto_xml_source(), encoding="utf-8")
+    input_file = tmp_path / f"{PAGE_SPLIT_FILE_KEY}.xml"
+    input_file.write_text(_record_xml_source(), encoding="utf-8")
 
     success, out_dir = _run_process_single_file(tmp_path, input_file, mock_translator)
     assert success
@@ -435,9 +413,9 @@ def test_a_content_limit_fails_the_file_and_writes_no_record(tmp_path, mock_tran
     def _skip(*_args, **_kwargs):
         raise ContentLimitError("translation_rerun_rounds", "skipped", 1)
 
-    monkeypatch.setattr(main, "process_alto_xml", _skip)
-    input_file = tmp_path / "CTX04.alto.xml"
-    input_file.write_text(_alto_xml_source(), encoding="utf-8")
+    monkeypatch.setattr(main, "process_metadata_xml", _skip)
+    input_file = tmp_path / "CTX04.xml"
+    input_file.write_text(_record_xml_source(), encoding="utf-8")
     baseline = tmp_path / "CTX04.document.json"
     baseline.write_text(json.dumps({"schema_version": "2.0", "doc_id": "CTX04", "source": {}}), encoding="utf-8")
 
@@ -453,8 +431,8 @@ def test_invalid_inherited_baseline_warns_and_still_emits(tmp_path, mock_transla
     stalled pipeline (rule 6 already commits to carrying unknown content forward). The record
     goes back as it came: the translator writes nothing into it (record schema 2.0).
     """
-    input_file = tmp_path / "CTX05.alto.xml"
-    input_file.write_text(_alto_xml_source(), encoding="utf-8")
+    input_file = tmp_path / "CTX05.xml"
+    input_file.write_text(_record_xml_source(), encoding="utf-8")
 
     baseline = tmp_path / "CTX05.document.json"
     baseline.write_text(
@@ -501,8 +479,8 @@ def test_missing_jsonschema_degrades_loudly_instead_of_silently(tmp_path, mock_t
 
     monkeypatch.setattr(main, "validate_baseline", _no_jsonschema)
 
-    input_file = tmp_path / "CTX06.alto.xml"
-    input_file.write_text(_alto_xml_source(), encoding="utf-8")
+    input_file = tmp_path / "CTX06.xml"
+    input_file.write_text(_record_xml_source(), encoding="utf-8")
 
     baseline = tmp_path / "CTX06.document.json"
     baseline.write_text(
@@ -528,8 +506,8 @@ def test_unreadable_baseline_is_left_to_documentrecord_and_emits_nothing(tmp_pat
     and lets ``DocumentRecord.open()`` report it, which is where the right message lives. The
     run then fails the file rather than emitting a half-record under a stale identity.
     """
-    input_file = tmp_path / "CTX07.alto.xml"
-    input_file.write_text(_alto_xml_source(), encoding="utf-8")
+    input_file = tmp_path / "CTX07.xml"
+    input_file.write_text(_record_xml_source(), encoding="utf-8")
 
     baseline = tmp_path / "CTX07.document.json"
     baseline.write_text("{ this is not json", encoding="utf-8")
