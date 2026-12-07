@@ -3,7 +3,7 @@
 # components or versions change.
 [tool]
 program = translator
-version = v2.0.1-beta
+version = v2.0.2-beta
 repository_fallback = https://github.com/ufal/atrium-translator
 
 [components]
@@ -40,16 +40,3 @@ llm_api        = LLM provider ToS ; conditional ; OpenAI-compatible LLM API outp
 # Qwen3.8-27B and Qwen3.8-27B-FP8: `license: apache-2.0` in both model cards, read by the
 # bake-off job of issue #4 (2026-10-19), where it is the recommended self-hosted alternative.
 qwen3_8        = Apache-2.0      ; conditional ; Qwen3.8-27B (or -FP8), self-hosted for openai_compatible
-# CTranslate2 self-host (Phase 3) — permissive stack: Apache-2.0 models on the
-# MIT-licensed CTranslate2 engine. Enables the "permissive recipe" in
-# docs/translation-backends.md (combine with --source_lang to avoid the CC BY-NC
-# FastText component; the AMCR/TEATER glossary is CC0).
-ctranslate2    = MIT             ; conditional ; CTranslate2 inference engine
-eurollm        = Apache-2.0      ; conditional ; EuroLLM instruction-tuned MT model
-madlad400      = Apache-2.0      ; conditional ; MADLAD-400 multilingual NMT model
-# One component per CT2_MODEL_FAMILY (ct2_translator._FAMILY_COMPONENTS); a family
-# without one is logged as "UNKNOWN". NLLB-200 is NON-COMMERCIAL. Opus-MT is
-# recorded at the conservative end of its split: the tc-big checkpoints are
-# CC BY 4.0, older ones Apache-2.0, so CC BY 4.0 records the attribution duty.
-nllb200        = CC BY-NC 4.0    ; conditional ; NLLB-200 multilingual NMT model
-opus_mt        = CC BY 4.0       ; conditional ; Opus-MT (Helsinki-NLP) NMT model

@@ -49,7 +49,6 @@ from utils import (
     invalid_xpaths,
     load_xsd,
     normalize_output_mode,
-    process_alto_xml,
     process_metadata_xml,
     validate_xml_with_xsd,
     xml_kind,
@@ -61,13 +60,10 @@ from utils import (
 
 
 def translated_filename(input_name, target_lang: str) -> str:
-    """The translated file's name: ``<doc>_<target>.alto.xml`` for an ALTO name, else
-    ``<stem>_<target><suffix>``. The command line and ``/translate`` name their output with this
-    one function (atrium-project#72); the service used to carry its own copy."""
-    name = Path(str(input_name)).name
-    if name.endswith(".alto.xml"):
-        return f"{name[: -len('.alto.xml')]}_{target_lang}.alto.xml"
-    path = Path(name)
+    """The translated file's name: ``<stem>_<target><suffix>``. The command line and ``/translate``
+    name their output with this one function (atrium-project#72); the service used to carry its own
+    copy."""
+    path = Path(Path(str(input_name)).name)
     return f"{path.stem}_{target_lang}{path.suffix}"
 
 
@@ -76,7 +72,6 @@ def build_run_config(
     backend_name: str,
     source_lang: str,
     target_lang: str,
-    mode: str,
     output_mode: str,
     translator=None,
     default_source_lang: str | None = None,
@@ -84,7 +79,6 @@ def build_run_config(
     formats: str = "",
     xsd: str = "",
     xsd_strict: bool = False,
-    fast_align: bool = False,
 ) -> dict:
     """The run's parameters as its paradata records them: one builder for the command line and
     the service (atrium-project#72), so a batch run and a ``/translate`` call record the same keys.
@@ -94,9 +88,8 @@ def build_run_config(
     local XSD and the command line's field list are input entries by file name and SHA-512
     (`run_input_files`, decision 2). An XSD given as a URL is a setting (``xsd_url``).
 
-    *mode* is ``alto``, ``metadata`` or, when each file's root element decides, ``detect``.
     *translator* is the live backend when there is one: its ``base_url`` (LINDAT) or
-    ``describe()`` (CT2, LLM) names what the run actually called. Without it the backend's
+    ``describe()`` (LLM) names what the run actually called. Without it the backend's
     settings are resolved the way the backend resolves them.
     """
     backend_name = str(backend_name or "lindat")
@@ -104,7 +97,6 @@ def build_run_config(
         "source_lang": str(source_lang),
         "target_lang": str(target_lang),
         "formats": str(formats or ""),
-        "mode": str(mode),
         # #46: replace vs append is an output-CONTRACT choice, so it belongs in the
         # provenance record — a consumer holding the artifact needs to know whether
         # the source-language text was kept beside the translation or overwritten.
@@ -112,7 +104,6 @@ def build_run_config(
         "translation_backend": backend_name,
         "xsd_url": str(xsd) if "://" in str(xsd or "") else "",
         "xsd_strict": bool(xsd_strict),
-        "fast_align": bool(fast_align),
         "chunk_limit": TRANSLATION_CHUNK_CHARS.get(),
         "lang_id_model": "facebook/fasttext-language-identification",
     }
@@ -130,11 +121,7 @@ def build_run_config(
         cfg["translation_api"] = url.rstrip("/") + "/"
     else:
         describe = getattr(translator, "describe", None) if translator is not None else None
-        if not callable(describe) and backend_name == "ct2":
-            from processors.ct2_translator import CT2Translator
-
-            describe = CT2Translator().describe
-        elif not callable(describe) and backend_name == "openai_compatible":
+        if not callable(describe) and backend_name == "openai_compatible":
             from processors.llm_translator import LLMTranslator
 
             describe = LLMTranslator().describe
@@ -204,13 +191,11 @@ def _build_paradata_config(args, config: configparser.ConfigParser, translator=N
         backend_name=str(getattr(args, "backend", "") or "lindat"),
         source_lang=args.source_lang,
         target_lang=args.target_lang,
-        mode=_run_mode(args),
         output_mode=str(getattr(args, "output_mode", DEFAULT_OUTPUT_MODE) or DEFAULT_OUTPUT_MODE),
         default_source_lang=getattr(args, "default_source_lang", None),
         formats=str(args.formats),
         xsd=str(args.xsd or ""),
         xsd_strict=bool(getattr(args, "xsd_strict", False)),
-        fast_align=bool(getattr(args, "fast_align", False)),
     )
 
 
@@ -221,14 +206,6 @@ def run_input_files(*, vocabulary=None, xsd=None, xpaths=None) -> list[str]:
     files, are left out."""
     paths = [vocabulary, None if "://" in str(xsd or "") else xsd, xpaths]
     return [str(p) for p in paths if p and Path(str(p)).is_file()]
-
-
-def _run_mode(args) -> str:
-    """``alto`` or ``metadata`` when the caller chose (``--alto``, ``--xpaths``, ``--formats``),
-    ``detect`` when each file's root element decides (``utils.xml_kind``)."""
-    if getattr(args, "mode_explicit", True):
-        return "alto" if args.alto else "metadata"
-    return "detect"
 
 
 #: (atrium-project#10, D4) One-shot latch for the "validation is unavailable" warning.
@@ -310,14 +287,13 @@ def _baseline_is_invalid(baseline: Path | None) -> bool:
 def record_doc_id(file_path: Path, baseline: Path | None) -> str:
     """The doc_id the RECORD is keyed on — inherited from the baseline, not guessed (D1/D3).
 
-    The translator is the one stage whose input is never the original document. ALTO
-    postprocess splits pages out as ``PAGE_ALTO/<doc>/<doc>-1.alto.xml`` and that is what the
-    pipeline hands us, so ``canonical_doc_id()`` — which strips pipeline SUFFIXES and knows
-    nothing about page labels — correctly answers ``<doc>-1``. Correct for the file; wrong for
-    the record, and the E2E gate is where that showed up (hub run 31076188660): stage 3 wrote
-    ``CTX000000003-1`` into a chain whose other four stages all said ``CTX000000003``. Every
-    upstream block was still carried through, but under a key nothing downstream would ever
-    look up again — an orphan, which is exactly what `assert_doc_id_stable()` exists to catch.
+    The file a run reads need not be named after the document it belongs to, and
+    ``canonical_doc_id()`` — which strips pipeline SUFFIXES and knows nothing about page labels —
+    answers for the file. The E2E gate showed what that costs (hub run 31076188660): this stage
+    keyed a record on its input's name, ``CTX000000003-1``, in a chain whose other four stages
+    all said ``CTX000000003``. Every upstream block was still carried through, but under a key
+    nothing downstream would ever look up again — an orphan, which is exactly what
+    `assert_doc_id_stable()` exists to catch.
 
     Stripping a trailing ``-<n>`` here would be the wrong repair: ``sbn.2019-1`` is a legal
     document name, so no filename rule can tell a page label from the document's own last
@@ -447,11 +423,15 @@ def parse_arguments():
         "--formats",
         type=str,
         default=None,
-        help="Comma-separated list of file extensions to process (e.g. alto.xml,txt).",
+        help="Comma-separated list of file extensions to process (e.g. xml,txt).",
     )
     parser.add_argument("--config", "-c", type=Path, default=Path("config.txt"))
-    parser.add_argument("--alto", action="store_true", help="Enable ALTO XML in-place translation mode.")
-    parser.add_argument("--xpaths", type=Path, default=None, help="Path to a file listing AMCR XPath targets.")
+    parser.add_argument(
+        "--xpaths",
+        type=Path,
+        default=None,
+        help="Required: a file of the XPaths to translate, one per line (AMČR's list, passed per job).",
+    )
     parser.add_argument("--xsd", type=str, default=None, help="URL or path to XSD schema for output validation.")
     parser.add_argument(
         "--xsd-strict",
@@ -493,41 +473,23 @@ def parse_arguments():
             "How the translation is written into the document (issue #46). "
             "'replace' (default) overwrites the source-language field. "
             "'append' keeps it and adds an xml:lang-marked sibling beside it, "
-            "following AMCR's own heslo/heslo_en convention. For ALTO, append keeps "
-            "every String's CONTENT and adds the translation as "
-            '<ALTERNATIVE PURPOSE="translation:<lang>">. Precedence: this flag, then '
+            "following AMCR's own heslo/heslo_en convention. Precedence: this flag, then "
             "config.txt's 'output_mode', then the OUTPUT_MODE env var, then 'replace'."
         ),
-    )
-    parser.add_argument(
-        "--fast-align",
-        action="store_true",
-        help="ALTO only: distribute block tokens by source word count instead of "
-        "translating each line as an anchor. Far fewer API calls; slightly "
-        "coarser line splits.",
     )
     parser.add_argument(
         "--backend",
         type=str,
         default=None,
-        help="Translation backend to use: 'lindat' (default, LINDAT CUBBITT), "
-        "'openai_compatible' (free/low-cost OpenAI-compatible LLM API, configured "
-        "via LLM_* env vars) or 'ct2' (self-hosted CTranslate2 model, needs "
-        "requirements-ct2.txt and the CT2_* env vars). Default: config "
-        "'translation_backend', then env TRANSLATION_BACKEND, then 'lindat'. "
-        "See docs/translation-backends.md.",
+        help="Translation backend to use: 'lindat' (default, LINDAT CUBBITT) or "
+        "'openai_compatible' (an OpenAI-compatible LLM API, configured via the LLM_* "
+        "env vars). Default: config 'translation_backend', then env "
+        "TRANSLATION_BACKEND, then 'lindat'. See docs/translation-backends.md.",
     )
 
     args = parser.parse_args()
     config = _read_config(args.config)
     defaults = config["DEFAULT"] if "DEFAULT" in config else {}
-    # Asked for on the command line, before config.txt fills the gaps (see `formats` below).
-    xpaths_on_cli = args.xpaths is not None
-    # The mode is the caller's when the command line names it: --alto, --xpaths or --formats.
-    # Otherwise each file's root element decides (utils.xml_kind), as /translate decides an
-    # upload sent without is_alto (atrium-project#72); config.txt's `formats` then only says
-    # which files a directory scan picks up.
-    args.mode_explicit = bool(args.alto or xpaths_on_cli or args.formats is not None)
 
     if args.input_path is None and "input_path" in defaults:
         args.input_path = Path(defaults["input_path"])
@@ -548,17 +510,7 @@ def parse_arguments():
         args.source_lang = normalise_lang_code(args.source_lang) or args.source_lang
     args.target_lang = normalise_lang_code(args.target_lang) or args.target_lang
     if args.formats is None:
-        args.formats = defaults.get("formats", "xml")
-        # The shipped config.txt says `formats = alto.xml` (the ALTO sample), which turns
-        # ALTO mode on below. A command line that names --xpaths asks for a metadata run:
-        # left alone, it would scan for *.alto.xml, find none and exit 2, or translate only
-        # the ALTO file of a mixed directory (issue #46). --formats / --alto still decide.
-        if xpaths_on_cli and not args.alto and "alto.xml" in args.formats.lower():
-            print(
-                f"[INFO] --xpaths given: metadata mode with formats 'xml,txt' "
-                f"(config.txt formats = {args.formats!r} is the ALTO setting; pass --formats to choose)."
-            )
-            args.formats = "xml,txt"
+        args.formats = defaults.get("formats", "xml,txt")
     if args.backend is None:
         args.backend = defaults.get("translation_backend") or os.environ.get("TRANSLATION_BACKEND") or "lindat"
     # The field list comes with each job (D34): AMČR's list (aiscr-webamcr#3570) is passed per
@@ -580,9 +532,6 @@ def parse_arguments():
         if vocab_candidate.exists():
             args.vocabulary = vocab_candidate
 
-    if not args.alto and args.formats and "alto.xml" in args.formats.lower():
-        args.alto = True
-
     return args, config
 
 
@@ -600,11 +549,9 @@ def generate_output_path(input_file: Path, base_output: Path, args, is_batch: bo
 
 
 #: The AMČR distribution names this tool's paradata use (paradata 3.0, atrium-project#84): the
-#: record-level job reads `metadata` and writes `metadata-en`; full-text and ALTO translation
-#: read the document's original (a name AMČR has not settled yet, atrium-project#84 Q11).
+#: record-level job reads `metadata` and writes `metadata-en`.
 METADATA_DISTRIBUTION = "metadata"
 METADATA_EN_DISTRIBUTION = "metadata-en"
-ORIGINAL_DISTRIBUTION = "original"
 
 
 def _record_translation_facts(paradata_logger, doc_id: str, facts: dict) -> None:
@@ -663,7 +610,7 @@ def process_single_file(
     xsd_errors: dict | None = None,
 ) -> tuple[bool, int]:
     """
-    Process a single XML file (ALTO or metadata).
+    Process a single metadata XML file.
     Returns a tuple: (success: bool, protected_count: int)
 
     *xsd_schema* is a precompiled ``etree.XMLSchema`` (or ``None``).
@@ -693,7 +640,7 @@ def process_single_file(
 
     # D3 (atrium-project#10): one derivation for the whole run, through the shared module.
     # The old `file_path.name.split(".")[0]` agreed with canonical_doc_id() only by luck of
-    # the sample naming convention — a doc_id with an embedded dot (`CTX01.v2.alto.xml`)
+    # the sample naming convention — a doc_id with an embedded dot (`CTX01.v2.xml`)
     # truncated to `CTX01` here while every other tool kept `CTX01.v2`, forking this repo's
     # record away from the rest of the pipeline for the same physical document.
     #
@@ -714,10 +661,9 @@ def process_single_file(
 
     # The log is written to a sibling `.partial` file and swapped in only once the
     # translated XML has been written. Opening the real `_log.csv` with "w" at the
-    # START (as this used to) truncated the previous log for the whole run — 10-20
-    # minutes on the ALTO sample, since utils.py emits the rows only when the
-    # document is finished (they come out in document order after the end-of-
-    # document re-run) — so a snapshot taken mid-run, or a run that was killed, left
+    # START (as this used to) truncated the previous log for the whole run, since utils.py
+    # emits the rows only when the document is finished (they come out in document order
+    # after the end-of-document re-run) — so a snapshot taken mid-run, or a run that was killed, left
     # an EMPTY log next to the previous run's XML. os.replace() is atomic on the same
     # filesystem: a reader sees the old complete log or the new one, never neither.
     partial_log_path = csv_log_path.with_name(csv_log_path.name + ".partial")
@@ -730,9 +676,9 @@ def process_single_file(
     # call is sound.
     with collecting() as limit_notes, open(partial_log_path, "w", encoding="utf-8", newline="") as csv_file:
         csv_writer = csv.writer(csv_file)
-        # `status` (last column): ok | rerun | approx_alignment | untranslated | unsupported_lang — how the
-        # line's translation was obtained, so a reviewer can go straight to the lines
-        # that were flagged during processing (see utils.STATUS_*).
+        # `status` (last column): ok | rerun | untranslated | unsupported_lang — how the field's
+        # translation was obtained, so a reviewer can go straight to the fields that were
+        # flagged during processing (see utils.STATUS_*). `line_num` holds the field's XPath.
         csv_writer.writerow(
             [
                 "file",
@@ -756,58 +702,37 @@ def process_single_file(
                 else None
             )
             facts: dict = {}
-            if args.alto:
-                process_alto_xml(
-                    file_path,
-                    output_file,
-                    translator,
-                    args.source_lang,
-                    args.target_lang,
-                    csv_writer,
-                    identifier,
-                    line_anchors=not args.fast_align,
-                    facts=facts,
-                    backend=args.backend,
-                    doc_id=doc_id,
-                    output_mode=getattr(args, "output_mode", DEFAULT_OUTPUT_MODE),
-                    lang_policy=lang_policy,
-                )
-                xml_written = True
-                # Full-text and ALTO translation is not a pipeline step: nothing it writes is a
-                # stored distribution, so the paradata name only what it read.
-                _logger.add_input(ORIGINAL_DISTRIBUTION, path=str(file_path), media_type="application/xml")
-            else:
-                xsd_valid = process_metadata_xml(
-                    file_path,
-                    output_file,
-                    xpaths_list,
-                    translator,
-                    args.source_lang,
-                    args.target_lang,
-                    xsd_schema=xsd_schema,
-                    csv_writer=csv_writer,
-                    identifier=identifier,
-                    facts=facts,
-                    backend=args.backend,
-                    doc_id=doc_id,
-                    output_mode=getattr(args, "output_mode", DEFAULT_OUTPUT_MODE),
-                    lang_policy=lang_policy,
-                )
-                if xsd_verdicts is not None and xsd_valid is not None:
-                    xsd_verdicts[file_path.name] = (doc_id, bool(xsd_valid))
-                if xsd_valid is False and getattr(args, "xsd_strict", False):
-                    # D13, the same on the command line and in the service: a translation that
-                    # does not validate under --xsd-strict is not a result. Nothing is written or
-                    # named as an output, and the document fails (the service answers 422).
-                    if xsd_errors is not None:
-                        xsd_errors[file_path.name] = xsd_error_text(Path(output_file), xsd_schema)
-                    Path(output_file).unlink(missing_ok=True)
-                    raise XsdStrictError(f"{file_path.name}: the translation does not validate (--xsd-strict)")
-                xml_written = True
-                # The record-level job (contract §6): `metadata` in, `metadata-en` out, each by
-                # SHA-512. The field list is a parameter; no field text enters the paradata.
-                _logger.add_input(METADATA_DISTRIBUTION, path=str(file_path), media_type="application/xml")
-                _logger.add_output(METADATA_EN_DISTRIBUTION, path=str(output_file), media_type="application/xml")
+            xsd_valid = process_metadata_xml(
+                file_path,
+                output_file,
+                xpaths_list,
+                translator,
+                args.source_lang,
+                args.target_lang,
+                xsd_schema=xsd_schema,
+                csv_writer=csv_writer,
+                identifier=identifier,
+                facts=facts,
+                backend=args.backend,
+                doc_id=doc_id,
+                output_mode=getattr(args, "output_mode", DEFAULT_OUTPUT_MODE),
+                lang_policy=lang_policy,
+            )
+            if xsd_verdicts is not None and xsd_valid is not None:
+                xsd_verdicts[file_path.name] = (doc_id, bool(xsd_valid))
+            if xsd_valid is False and getattr(args, "xsd_strict", False):
+                # D13, the same on the command line and in the service: a translation that
+                # does not validate under --xsd-strict is not a result. Nothing is written or
+                # named as an output, and the document fails (the service answers 422).
+                if xsd_errors is not None:
+                    xsd_errors[file_path.name] = xsd_error_text(Path(output_file), xsd_schema)
+                Path(output_file).unlink(missing_ok=True)
+                raise XsdStrictError(f"{file_path.name}: the translation does not validate (--xsd-strict)")
+            xml_written = True
+            # The record-level job (contract §6): `metadata` in, `metadata-en` out, each by
+            # SHA-512. The field list is a parameter; no field text enters the paradata.
+            _logger.add_input(METADATA_DISTRIBUTION, path=str(file_path), media_type="application/xml")
+            _logger.add_output(METADATA_EN_DISTRIBUTION, path=str(output_file), media_type="application/xml")
 
             # What shaped this document's translation (the language pair, the backend, the
             # output mode, the language detected): parameters of the run, per document.
@@ -893,33 +818,19 @@ def _read_xpaths(path: Path) -> list[str]:
         return [xpath for xpath in (line.strip() for line in f) if xpath and not xpath.startswith("#")]
 
 
-def _choose_mode(file_args, file_path: Path, xpaths_list: list[str], detected_kinds: dict) -> str | None:
-    """Set ``file_args.alto`` for one file; return why the file cannot be translated, or None.
+#: Why an ALTO file is refused: the translator reads metadata records only.
+ALTO_REFUSED = "an ALTO file: the translator translates metadata records only, not full text"
 
-    A mode the caller named (``--alto``, ``--xpaths``, ``--formats``) is kept, with a warning
-    when the file's root element says otherwise. Without one, the root element decides
-    (``utils.xml_kind``, the function ``/translate`` uses for an upload sent without
-    ``is_alto``), and the decision is recorded per document in the paradata.
-    """
+
+def _refuse_alto(file_path: Path) -> str | None:
+    """Why *file_path* cannot be translated, or None: an ALTO file is refused, told by its root
+    element (``utils.xml_kind``, the function ``/translate`` refuses an ALTO upload with). A file
+    that is not well-formed is left to the translation, which reports its own error."""
     try:
         kind = xml_kind(file_path)
-    except (ValueError, OSError) as exc:
-        if file_args.mode_explicit:
-            return None  # the chosen mode reports the file's own error, as before
-        return f"cannot tell ALTO from a metadata record: {exc}"
-    if file_args.mode_explicit:
-        if (kind == XML_KIND_ALTO) != bool(file_args.alto):
-            print(
-                f"[WARN] {file_path.name}: its root element makes it {kind}, but this run translates it as "
-                f"{'ALTO' if file_args.alto else 'a metadata record'} (--alto, --xpaths and --formats decide); "
-                "leave them out to let each file decide."
-            )
+    except (ValueError, OSError):
         return None
-    file_args.alto = kind == XML_KIND_ALTO
-    detected_kinds[canonical_doc_id(file_path)] = kind
-    if not file_args.alto and not xpaths_list:
-        return "a metadata record, and no XPath targets were given (--xpaths FILE, one XPath per line)"
-    return None
+    return ALTO_REFUSED if kind == XML_KIND_ALTO else None
 
 
 # ── Process exit codes ────────────────────────────────────────────────────────
@@ -992,29 +903,26 @@ def main() -> int:
                 vocabulary=getattr(args, "vocabulary", None), xsd=args.xsd, xpaths=getattr(args, "xpaths", None)
             )
         )
-        if args.mode_explicit and not args.alto and not args.xpaths:
-            print("[ERROR] Specify either the --alto flag or the field list with --xpaths FILE.")
+        if not args.xpaths:
+            print("[ERROR] Pass the fields to translate with --xpaths FILE (one XPath per line).")
             return _refused(_logger)
 
-        # The field list comes with each metadata job, as the service's `xpaths` field does. A
-        # metadata run whose list names no file, or holds no XPath, is refused before anything is
-        # translated, as the service refuses it (422 `missing_xpaths`): it used to copy every
-        # record untranslated and exit 0.
-        xpaths_list: list[str] = []
-        if args.xpaths is not None:
-            if args.xpaths.is_file():
-                xpaths_list = _read_xpaths(args.xpaths)
-            if not xpaths_list and not args.alto:
-                problem = (
-                    "holds no XPath (one per line; lines starting with # are comments)"
-                    if args.xpaths.is_file()
-                    else "names no file"
-                )
-                print(
-                    f"[ERROR] The field list {args.xpaths} {problem}. A metadata run translates the fields "
-                    "it lists: pass --xpaths with a file of XPaths, one per line."
-                )
-                return _refused(_logger)
+        # The field list comes with each job, as the service's `xpaths` field does. A run whose
+        # list names no file, or holds no XPath, is refused before anything is translated, as the
+        # service refuses it (422 `missing_xpaths`): it used to copy every record untranslated and
+        # exit 0.
+        xpaths_list = _read_xpaths(args.xpaths) if args.xpaths.is_file() else []
+        if not xpaths_list:
+            problem = (
+                "holds no XPath (one per line; lines starting with # are comments)"
+                if args.xpaths.is_file()
+                else "names no file"
+            )
+            print(
+                f"[ERROR] The field list {args.xpaths} {problem}. A run translates the fields "
+                "it lists: pass --xpaths with a file of XPaths, one per line."
+            )
+            return _refused(_logger)
         bad_xpaths = invalid_xpaths(xpaths_list)
         if bad_xpaths:
             listed = "; ".join(f"{xpath!r}: {reason}" for xpath, reason in bad_xpaths)
@@ -1023,9 +931,8 @@ def main() -> int:
                 "Fix them (the prefixes are amcr: and oai:); nothing was translated."
             )
             return _refused(_logger)
-        if xpaths_list:
-            # The field list shaped every metadata translation of the run: a parameter.
-            _logger.set_parameter("xpaths", xpaths_list)
+        # The field list shaped every translation of the run: a parameter.
+        _logger.set_parameter("xpaths", xpaths_list)
 
         # A batch writes one record per document. One baseline file, or one --document-json-out
         # file, used to serve every document of the batch: each record took the baseline's
@@ -1082,16 +989,6 @@ def main() -> int:
                 f"Change {pair_hint}, or choose another --backend."
             )
             return _refused(_logger)
-        # A backend with a model (ct2) loads it and runs one short generation now, as the
-        # service does at startup: a model that cannot run stops the run here, with the fix,
-        # instead of failing every segment of every file (translator#4).
-        warm = getattr(translator, "warm", None)
-        if callable(warm):
-            try:
-                warm()
-            except TranslationError as exc:
-                print(f"[ERROR] The {args.backend or 'lindat'} backend cannot start: {exc}")
-                return _refused(_logger)
         # The backend's settings and the languages it can translate into the target, now that it
         # is up: the run's paradata named them only as "backend-supported" (build_run_config), the
         # service's read them off its warm backend. Rebuilt the same way, so both record the same.
@@ -1106,6 +1003,16 @@ def main() -> int:
                 )
             )
         identifier = LanguageIdentifier() if args.source_lang == "auto" else None
+        load_error = getattr(identifier, "load_error", None)
+        if isinstance(load_error, str) and load_error:
+            # Detection was asked for and cannot run: every segment would be translated from the
+            # fallback language as if detected. A failed step fails the run (D13, atrium-project#84).
+            print(
+                "[ERROR] --source_lang auto needs the language-identification model, which could not be "
+                f"loaded ({load_error}). Name the source language with --source_lang, or give "
+                "the run the model (LANG_ID_MODEL_PATH)."
+            )
+            return _refused(_logger)
         # One policy for the whole run: which detections are trusted, and what an
         # untrusted one falls back to. The accepted languages are those the backend
         # can actually translate into the target (processors/language.py).
@@ -1189,25 +1096,20 @@ def main() -> int:
                     for url in urls:
                         download(url, download_dir)
 
-            # `formats = xml` also matches `*.alto.xml`. In metadata mode an ALTO file
-            # matches none of the XPath targets, so it used to be "translated" into an
-            # unchanged copy with an empty log and counted as a success — which is how
-            # both data_samples/*/xml/ folders came to hold an MTX…_en.alto.xml. ALTO
-            # files are translated by ALTO mode; a directory scan in metadata mode
-            # leaves them out and says so. (An explicitly named file is still processed.)
-            if args.mode_explicit and not args.alto:
-                alto_files = [f for f in files_to_process if f.name.lower().endswith(".alto.xml")]
-                if alto_files:
-                    files_to_process = [f for f in files_to_process if f not in alto_files]
-                    print(
-                        f"[INFO] Skipping {len(alto_files)} ALTO file(s) (*.alto.xml) in metadata mode; "
-                        "translate them with --alto (or formats = alto.xml)."
-                    )
+            # `formats = xml` also matches `*.alto.xml`. An ALTO file matches none of the XPath
+            # targets, so it used to be "translated" into an unchanged copy with an empty log and
+            # counted as a success. A directory scan leaves `*.alto.xml` out and says so; an ALTO
+            # file under another name, or named on the command line, is refused (`_refuse_alto`).
+            alto_files = [f for f in files_to_process if f.name.lower().endswith(".alto.xml")]
+            if alto_files:
+                files_to_process = [f for f in files_to_process if f not in alto_files]
+                print(
+                    f"[INFO] Skipping {len(alto_files)} ALTO file(s) (*.alto.xml): the translator "
+                    "translates metadata records only."
+                )
 
         else:
-            # A file named without a mode is taken when it is XML; its root element decides how.
-            named_xml = not args.mode_explicit and input_path.name.lower().endswith(".xml")
-            if named_xml or any(input_path.name.endswith(fmt) for fmt in allowed_formats):
+            if any(input_path.name.endswith(fmt) for fmt in allowed_formats):
                 files_to_process = [input_path]
             else:
                 print(f"[WARN] Input file '{input_path.name}' does not match allowed formats: {args.formats}")
@@ -1221,12 +1123,11 @@ def main() -> int:
         # ── Process each file ──────────────────────────────────────────
         total_inputs = len(files_to_process) + len(failed_downloads)
         failed_files: list[str] = list(failed_downloads)
-        detected_kinds: dict[str, str] = {}
 
         for i, file_path in enumerate(files_to_process, 1):
             print(f"\n[FILE {i}/{total_inputs}] Processing: {file_path.name}")
             file_args = _file_args(args, file_path, is_batch)
-            problem = _choose_mode(file_args, file_path, xpaths_list, detected_kinds)
+            problem = _refuse_alto(file_path)
             if problem:
                 print(f"[ERROR] {file_path.name}: {problem}")
                 _logger.log_skip(str(file_path), problem)
@@ -1304,11 +1205,6 @@ def main() -> int:
                     xsd_strict=bool(args.xsd_strict),
                 )
             )
-        if detected_kinds:
-            # Which mode each file's root element chose: it shaped the output, so it is a
-            # parameter, as in the service (`detected_kind`), never a setting in `config`.
-            _logger.set_parameter("detected_kind", dict(detected_kinds))
-
         if xsd_schema is not None and xsd_verdicts:
             invalid = [(name, doc) for name, (doc, ok) in xsd_verdicts.items() if not ok]
             valid = len(xsd_verdicts) - len(invalid)

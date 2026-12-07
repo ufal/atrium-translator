@@ -18,10 +18,9 @@ It is deliberately:
 * **conservative** — every rule compares the output against its own source, so text
   that legitimately repeats (dot leaders, number tables, a heading repeated in the
   source) passes, and ordinary cs→en length drift is far inside the bounds;
-* **backend-agnostic** — the LINDAT client uses it to re-request, the LLM and CT2
-  backends use it in their output guards, and ``utils.py`` uses it on every batched
-  item and every ALTO line anchor, so a backend without its own guard (or a test
-  double) is still covered;
+* **backend-agnostic** — the LINDAT client uses it to re-request, the LLM backend
+  uses it in its output guard, and ``utils.py`` uses it on every translated field, so
+  a backend without its own guard (or a test double) is still covered;
 * **dependency-free** — importable from ``utils.py`` without pulling in a backend.
 
 A word that mixes Latin and Cyrillic letters (``"Ostrůв"``, seen in a self-hosted EuroLLM

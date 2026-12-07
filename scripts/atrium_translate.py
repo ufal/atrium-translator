@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Zero-dependency client for the ATRIUM Translator API (release 2.0.1-beta).
+"""Zero-dependency client for the ATRIUM Translator API (release 2.1.0-beta).
 
-Uploads AMČR metadata records (or, for research, ALTO pages) to a running instance of the FastAPI
-service in `service/api.py` and saves the translated XML the server returns (local server by default,
-remote via --base-url or the ATRIUM_TR_URL env variable). A metadata record needs the job's field list,
-one XPath per line (--xpaths): the service has no default list and refuses a metadata call without one.
-The root element decides the mode unless --alto or --metadata names it.
+Uploads AMČR metadata records to a running instance of the FastAPI service in `service/api.py` and saves
+the translated XML the server returns (local server by default, remote via --base-url or the
+ATRIUM_TR_URL env variable). Every call needs the job's field list, one XPath per line (--xpaths): the
+service has no default list and refuses a call without one. An ALTO page is refused (422
+alto_not_translated); its translation is on the tool's `research` branch.
 
 Only the Python 3 standard library is used - no pip installs required.
 
 Usage:
     python3 scripts/atrium_translate.py record.xml --xpaths fields.txt --source-lang cs
-    python3 scripts/atrium_translate.py page.alto.xml --target-lang de -o out.xml   # ALTO, research use
     python3 scripts/atrium_translate.py record.xml --xpaths fields.txt -o -          # XML to stdout
     python3 scripts/atrium_translate.py --info
 
@@ -170,10 +169,8 @@ def translate_file(
     path: Path,
     source_lang: str,
     target_lang: str,
-    is_alto: Optional[bool],
     document_json: Optional[Path] = None,
     xpaths: Optional[str] = None,
-    fast_align: bool = False,
 ):
     """Upload one XML (and an optional record, and the field list) to POST /translate.
 
@@ -192,10 +189,6 @@ def translate_file(
         return None, None, None, None
 
     params = {"source_lang": source_lang, "target_lang": target_lang}
-    if is_alto is not None:  # unset: the root element decides
-        params["is_alto"] = str(is_alto).lower()
-    if fast_align:  # ALTO only: placement by word count rather than a refusal
-        params["fast_align"] = "true"
     query = urllib.parse.urlencode(params)
     files = {"file": path}
     if document_json is not None:
@@ -229,7 +222,7 @@ class UsageParser(argparse.ArgumentParser):
 
 def main() -> None:
     parser = UsageParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("files", nargs="*", help="AMČR metadata record(s), or ALTO page(s) for research, to translate")
+    parser.add_argument("files", nargs="*", help="AMČR metadata record(s) to translate")
     parser.add_argument(
         "--base-url", default=DEFAULT_BASE_URL, help=f"API base URL (default: {DEFAULT_BASE_URL}, env: ATRIUM_TR_URL)"
     )
@@ -237,30 +230,12 @@ def main() -> None:
         "--source-lang", default="auto", help="source language ISO code, or 'auto' for detection (default: auto)"
     )
     parser.add_argument("--target-lang", default="en", help="target language ISO code (default: en)")
-    alto_group = parser.add_mutually_exclusive_group()
-    alto_group.add_argument(
-        "--alto", dest="alto", action="store_const", const=True, default=None, help="treat input as ALTO (research use)"
-    )
-    alto_group.add_argument(
-        "--metadata",
-        "--no-alto",
-        dest="alto",
-        action="store_const",
-        const=False,
-        help="treat input as a metadata record (default: the root element decides)",
-    )
-    parser.add_argument(
-        "--fast-align",
-        action="store_true",
-        help="ALTO only: place a line's words by word count when its own translation cannot place them "
-        "(default: the server refuses the page, 422 limit_exceeded)",
-    )
     parser.add_argument(
         "--xpaths",
         type=Path,
         metavar="FILE",
-        help="the job's field list for a metadata record: one XPath per line (AMČR sends its own; the service has "
-        "no default list and refuses a metadata call without one)",
+        help="the job's field list, required: one XPath per line (AMČR sends its own; the service has no default "
+        "list and refuses a call without one)",
     )
     parser.add_argument(
         "-o",
@@ -315,14 +290,12 @@ def main() -> None:
         parser.error("--document-json-out-file requires --document-json (the translator returns a record only when sent one)")
     if args.paradata_out and document_json_path is None:
         parser.error("--paradata-out requires --document-json (the paradata come back beside the record)")
-    if args.alto is False and args.xpaths is None:
-        parser.error("--metadata needs --xpaths: the field list comes with each job")
-    xpaths_text = None
-    if args.xpaths is not None:
-        if not args.xpaths.is_file():
-            print(f"--xpaths file not found: {args.xpaths}", file=sys.stderr)
-            sys.exit(1)
-        xpaths_text = args.xpaths.read_text(encoding="utf-8")
+    if args.xpaths is None:
+        parser.error("--xpaths is required: the field list comes with each job")
+    if not args.xpaths.is_file():
+        print(f"--xpaths file not found: {args.xpaths}", file=sys.stderr)
+        sys.exit(1)
+    xpaths_text = args.xpaths.read_text(encoding="utf-8")
 
     paths = [Path(f) for f in args.files]
     missing = [p for p in paths if not p.is_file()]
@@ -337,10 +310,8 @@ def main() -> None:
             path,
             source_lang=args.source_lang,
             target_lang=args.target_lang,
-            is_alto=args.alto,
             document_json=document_json_path,
             xpaths=xpaths_text,
-            fast_align=args.fast_align,
         )
         if content is None:
             continue

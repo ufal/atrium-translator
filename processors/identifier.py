@@ -53,6 +53,14 @@ def lang_id_model_path() -> str:
     return hf_hub_download(repo_id=LANG_ID_REPO, filename=LANG_ID_FILENAME, revision=LANG_ID_REVISION)
 
 
+class LanguageIdentificationError(RuntimeError):
+    """Detection was asked for and could not run: the model is not loaded, or it failed on a text.
+
+    A failed step fails the job (D13, atrium-project#84): a segment whose language could not be
+    detected is not translated from a fallback language as if it had been.
+    """
+
+
 class LanguageIdentifier:
     # ISO 639-3 (FastText / NLLB LID labels) → ISO 639-1. Unlisted codes pass
     # through as ISO 639-3, which no backend lists, so the resolver rejects them.
@@ -86,8 +94,8 @@ class LanguageIdentifier:
             self.load_error = f"{type(e).__name__}: {e}"
             logger.error(
                 "Failed to load the FastText language-identification model (%s). "
-                "Language detection is unavailable; with --source_lang auto every block falls back to its "
-                "own language label or the default source language until this is fixed.",
+                "Language detection is unavailable; a run or request with source_lang auto is refused "
+                "until this is fixed (an explicit source_lang still works).",
                 self.load_error,
             )
             self.model = None
@@ -115,13 +123,18 @@ class LanguageIdentifier:
 
         The text is reduced to letters and single spaces first — digits and
         punctuation are most of an OCR fragment's characters and none of its
-        language. Returns ``[]`` (never a made-up language) when the model is not
-        loaded, the text has no letters, or prediction fails; the resolver then
-        falls back to hint / context / default.
+        language. Returns ``[]`` (never a made-up language) when the text has no
+        letters; the resolver then falls back to hint / context / default.
+
+        Raises :class:`LanguageIdentificationError` when the model is not loaded or
+        the prediction fails (D13, atrium-project#84): detection was asked for, and a
+        fallback language would pass for a detected one. Both entry points refuse
+        ``source_lang=auto`` before translating when the model did not load.
         """
         if not self.model:
-            self._warn_unavailable_once("the block's label, the document language or the default")
-            return []
+            raise LanguageIdentificationError(
+                f"the language-identification model is not loaded ({self.load_error or 'reason unrecorded'})"
+            )
         if max_chars is None:
             max_chars = LANG_ID_SEGMENT_CHARS.get()  # atrium-project#53
         clean = normalise_for_detection(text)[:max_chars]
@@ -130,8 +143,7 @@ class LanguageIdentifier:
         try:
             labels, scores = self.model.predict(clean, k=k)
         except Exception as e:
-            logger.warning("Language detection prediction failed: %s: %s", type(e).__name__, e)
-            return []
+            raise LanguageIdentificationError(f"language detection failed: {type(e).__name__}: {e}") from e
         return [(self.to_iso1(label), float(score)) for label, score in zip(labels, scores)]
 
     def detect(self, text):

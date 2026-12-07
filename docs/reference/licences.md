@@ -38,10 +38,6 @@ publish outputs made through them: the linguistic layer, the entities, the TEITO
 | `teater_data`          | CC0                                                                                                                               | a vocabulary with TEATER terms is applied                                            |
 | `llm_api`              | "LLM provider ToS": the provider's terms of service                                                                               | `openai_compatible` is used without `LLM_LICENSE_COMPONENT`                          |
 | `qwen3_8`              | Apache-2.0 (Qwen3.8-27B and -FP8, both model cards)                                                                               | `openai_compatible` with `LLM_LICENSE_COMPONENT=qwen3_8`                             |
-| `ctranslate2`          | MIT                                                                                                                               | the `ct2` backend is used                                                            |
-| `eurollm`, `madlad400` | Apache-2.0                                                                                                                        | a `ct2` model of these families                                                      |
-| `nllb200`              | CC BY-NC 4.0, **non-commercial**                                                                                                  | a `ct2` NLLB-200 model                                                               |
-| `opus_mt`              | CC BY 4.0                                                                                                                         | a `ct2` Opus-MT model                                                                |
 
 Notes on the table:
 
@@ -54,10 +50,6 @@ Notes on the table:
   the provider's and not a CC or open-source licence, so the run lists them as they are and `para_licenses` warns.
   That is the safe default for a backend whose provider terms nobody has recorded. For a model the deployment serves itself and whose licence is listed in
   para_config.txt, set `LLM_LICENSE_COMPONENT` to that component, such as `qwen3_8`.
-- **Each `CT2_MODEL_FAMILY` maps to one model component**, logged by the `ct2` backend with `ctranslate2`; a family
-  without one would be logged as `UNKNOWN`, which is flagged the same way as `llm_api`.
-- **Opus-MT is recorded at the conservative end of its split:** the `opus-mt-tc-big-*` checkpoints are CC BY 4.0, the
-  older ones (such as `opus-mt-cs-en`) Apache-2.0. Both rank as permissive, but CC BY adds an attribution duty.
 - **A one-file run lists the same components as a batch.** The backend's components are recorded before the first
   document is translated, so a one-file run (one `/translate` call) lists the same as a batch.
 - When records from several tools are merged (`merge_paradata_files()`), the merged record lists the union of the
@@ -76,21 +68,20 @@ AMČR's use of the default backend waits on LINDAT's written permission
 A run whose components are all under permissive licences has to be assembled deliberately, and needs both:
 
 1. **A permissively licensed backend.** The recommended one is Qwen3.8-27B, self-hosted, through
-   `--backend openai_compatible` with `LLM_LICENSE_COMPONENT=qwen3_8` (Apache-2.0). A `ct2` model of the EuroLLM or
-   MADLAD-400 (Apache-2.0) or Opus-MT (CC BY 4.0) family qualifies too, **not** NLLB-200, whose weights are CC BY-NC
-   4.0. A hosted API through `openai_compatible` stays `llm_api`, an unrecognised licence, until the provider's actual
-   terms are recorded for it in para_config.txt.
+   `--backend openai_compatible` with `LLM_LICENSE_COMPONENT=qwen3_8` (Apache-2.0). A hosted API through
+   `openai_compatible` stays `llm_api`, an unrecognised licence, until the provider's actual terms are recorded for it
+   in para_config.txt.
 2. **An explicit `--source_lang`,** so the CC BY-NC FastText model is never loaded and never listed.
 
-The AMČR and TEATER vocabularies may stay: they are CC0. With `ct2` EuroLLM, a vocabulary and an explicit
-`--source_lang`, the run lists `ctranslate2` (MIT), `eurollm` (Apache-2.0) and the two CC0 vocabularies; the
-`components` of its paradata list them. This chooses components; it does not decide the rights in the
+The AMČR and TEATER vocabularies may stay: they are CC0. With Qwen3.8-27B, a vocabulary and an explicit
+`--source_lang`, the run lists `qwen3_8` (Apache-2.0) and the two CC0 vocabularies; the `components` of its paradata
+list them. This chooses components; it does not decide the rights in the
 translated documents, which depend on the source ([above](#what-a-run-records)).
 
 ## The candidate backends
 
 The licence each backend considered in the backend comparison brings into a run, for information
-([the candidate survey](../evaluation/backends.md#the-candidate-survey-june-2026)). Behind LINDAT's Tag-and-Protect,
+([the candidate survey](https://github.com/ufal/atrium-translator/blob/research/docs/evaluation/backends.md#the-candidate-survey-june-2026), on the `research` branch). Behind LINDAT's Tag-and-Protect,
 a run also lists UDPipe's CC BY-NC-SA 4.0 models.
 
 | Backend                             | Component licence  |
@@ -106,5 +97,5 @@ a run also lists UDPipe's CC BY-NC-SA 4.0 models.
 | DeepL API                           | proprietary (paid) |
 
 A glossary-native backend that retires Tag-and-Protect also removes the UDPipe dependency, so a run with only
-permissive components needs both the backend and the lemmatiser replaced, or the vocabulary feature disabled. The language-model backends
-(`openai_compatible`, `ct2` EuroLLM) take the vocabulary in the prompt and call no UDPipe.
+permissive components needs both the backend and the lemmatiser replaced, or the vocabulary feature disabled. The language-model backend
+(`openai_compatible`) takes the vocabulary in the prompt and calls no UDPipe.

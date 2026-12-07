@@ -8,28 +8,24 @@ target_lang = en
 # the text is too short to judge (under LANG_ID_MIN_LETTERS letters), FastText is
 # not confident enough (under LANG_ID_MIN_CONFIDENCE), or it names a language the
 # translation backend cannot translate (e.g. 'yue', 'krc' on short Czech OCR
-# fragments) — and neither the element's own label (ALTO LANG / xml:lang) nor the
-# language detected for the whole document settles it. --default-source-lang on the
+# fragments) — and neither the field's own label (xml:lang) nor the language detected
+# for the whole record settles it. --default-source-lang on the
 # CLI overrides this key; the DEFAULT_SOURCE_LANG env var applies only when this key is
 # absent (comment it out to let the environment set it).
 # Tip: on a single-language corpus, set source_lang = cs instead — no detection
 # runs at all, and the CC BY-NC FastText model is not loaded.
 default_source_lang = cs
 
-# Use "xml,txt"  to process both AMCR .xml files and URL-list .txt files (the value
-#                 without this key; a command line with --xpaths also gets it).
-# Use "alto.xml,txt" when the input directory contains ALTO XML files and URL lists.
-# Use "alto.xml"  when the input directory contains only ALTO XML files — the value
-#                 shipped here. This key only picks the files a folder scan takes; each
-#                 file's root element then decides ALTO or metadata. --formats on the
-#                 command line also names the mode for the whole run, and --xpaths
-#                 without --formats scans "xml,txt" instead.
-formats = alto.xml
+# Use "xml,txt" to process both AMCR .xml files and URL-list .txt files (the value shipped
+#               here, and the value without this key).
+# Use "xml"     when the input directory holds records only.
+# This key only picks the files a folder scan takes; --formats on the command line
+# overrides it. An ALTO file is not translated: a scan leaves *.alto.xml out.
+formats = xml,txt
 
-# The shipped samples in data_samples/in-place_translated_files/ hold replace-mode results, as
-# alto/ and xml/ (see
-# data_samples/README.md). This default matches formats = alto.xml + output_mode = replace.
-output = ./data_samples/in-place_translated_files/alto
+# The shipped samples in data_samples/in-place_translated_files/xml/ hold replace-mode
+# results (see data_samples/README.md). This default matches output_mode = replace.
+output = ./data_samples/in-place_translated_files/xml
 
 # The metadata field list is not configured here: it comes with each job (--xpaths FILE on the
 # command line, the `xpaths` form field of /translate), as AMČR passes it (aiscr-webamcr#3570).
@@ -48,9 +44,6 @@ vocabulary = data_samples/vocabulary.csv
 #                         with the LLM_* environment variables (LLM_BASE_URL,
 #                         LLM_MODEL, LLM_API_KEY, optional LLM_PROVIDER /
 #                         LLM_LANGUAGES). See docs/translation-backends.md.
-#   ct2                -> self-hosted CTranslate2 model (EuroLLM / MADLAD-400 /
-#                         NLLB-200 / Opus-MT). Needs requirements-ct2.txt and the
-#                         CT2_* environment variables (CT2_MODEL_DIR at least).
 # --backend on the CLI overrides this key; the TRANSLATION_BACKEND env var applies
 # only when this key is absent.
 translation_backend = lindat
@@ -63,13 +56,11 @@ translation_backend = lindat
 #              after it, the same shape AMCR's own thesaurus uses for
 #              heslo / heslo_en. Re-running is then a no-op instead of a
 #              double-translation, because the marker makes the pair detectable.
-#              ALTO keeps every String's CONTENT (and geometry) and adds the
-#              translation as <ALTERNATIVE PURPOSE="translation:<lang>">.
 # --output-mode on the CLI overrides this key; the OUTPUT_MODE env var applies only
 # when this key is absent.
 # AMCR 2.2 accepts replace output and rejects append output (xml:lang is not declared
 # on the free-text fields and they cannot repeat; checked with --xsd, issue #46): where
-# an AMCR record must validate, use replace. ALTO append validates against ALTO 3.1.
+# an AMCR record must validate, use replace.
 output_mode = replace
 
 # Backing service endpoints (atrium-project#63). Both are attachable: point them

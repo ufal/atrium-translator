@@ -3,7 +3,7 @@
   "info": {
     "title": "ATRIUM Translator API",
     "description": "Automated pipeline for the translation and enrichment of archaeological archival collections.",
-    "version": "2.0.1-beta",
+    "version": "2.0.2-beta",
     "x-atrium-service": "atrium-translator"
   },
   "paths": {
@@ -180,6 +180,16 @@
           },
           "415": {
             "description": "Unsupported media type (`reason: unsupported_media_type`, with `accepted`). Do not retry unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "This deployment cannot read the input: a reader's optional dependency is not installed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -786,7 +796,7 @@
                     },
                     "teater_category": {
                       "type": "string",
-                      "description": "Single most relevant TEATER/AMCR vocabulary category: the source label as the vocabulary spells it (e.g. `kostel`), not an ATRIUM theme."
+                      "description": "The most relevant TEATER/AMCR vocabulary term of the line: the source label as the vocabulary spells it (e.g. `kostel`), not an ATRIUM theme. Further terms the line supports are in `additional_categories` (keyword-extract#2)."
                     },
                     "teater_category_ids": {
                       "type": "array",
@@ -810,10 +820,47 @@
                         }
                       }
                     },
+                    "additional_categories": {
+                      "type": "array",
+                      "maxItems": 4,
+                      "uniqueItems": true,
+                      "description": "Further vocabulary terms the line supports, after `teater_category`, the more relevant first: source labels, as `teater_category`. Empty when no other term applies and on a meta-text line; never `teater_category` again. Written by keyword-extract (`TERMS_PER_LINE`, 3 by default, at most 5 terms in all; keyword-extract#2).",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "additional_category_ids": {
+                      "type": "array",
+                      "maxItems": 4,
+                      "description": "The records behind each of `additional_categories`, in the same order: one list per term, shaped as `teater_category_ids`.",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "source",
+                            "id"
+                          ],
+                          "additionalProperties": true,
+                          "properties": {
+                            "source": {
+                              "type": "string",
+                              "description": "`amcr` or `teater`."
+                            },
+                            "id": {
+                              "type": "string",
+                              "description": "The record's id in its source (`HES-…` for AMCR)."
+                            }
+                          }
+                        }
+                      }
+                    },
                     "confidence_score": {
                       "type": "number",
                       "minimum": 0,
-                      "maximum": 1
+                      "maximum": 1,
+                      "description": "The model's confidence in `teater_category`; the further terms carry none of their own."
                     },
                     "citation": {
                       "type": "string",
@@ -993,7 +1040,7 @@
             "type": "string",
             "contentMediaType": "application/octet-stream",
             "title": "File",
-            "description": "The XML to translate, its name ending in `.xml`: an ALTO page, or a metadata record such as AMČR's. Its root element decides which, unless `is_alto` is sent."
+            "description": "The metadata record to translate, such as AMČR's, its name ending in `.xml`. An ALTO file is refused (422): the translator translates metadata records only."
           },
           "document_json": {
             "type": "string",
@@ -1011,7 +1058,7 @@
               }
             ],
             "title": "Xpaths",
-            "description": "For a metadata record, required: the fields to translate, one XPath per line (AMČR's list, aiscr-webamcr#3570). The service has no default list; a metadata record without one is refused (422). Ignored for ALTO."
+            "description": "Required: the fields to translate, one XPath per line (AMČR's list, aiscr-webamcr#3570). The service has no default list; a record without one is refused (422)."
           },
           "source_lang": {
             "anyOf": [
@@ -1037,30 +1084,6 @@
             "title": "Target Lang",
             "description": "The target language; `en` by default. Also read from the query."
           },
-          "is_alto": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Is Alto",
-            "description": "`true`: ALTO XML; `false`: AMČR metadata XML. Unset (since v1.6.0-beta): the upload's root element decides, `alto` or any other. Until then unset meant `true`, so a metadata record sent without it came back untranslated. Also read from the query."
-          },
-          "fast_align": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fast Align",
-            "description": "ALTO only: distribute a block's translation over its lines by word counts instead of translating each line as an anchor (the command line's --fast-align): far fewer calls, coarser line splits. Default false. Also read from the query."
-          },
           "xsd_strict": {
             "anyOf": [
               {
@@ -1071,7 +1094,7 @@
               }
             ],
             "title": "Xsd Strict",
-            "description": "With `XSD_PATH` set, for a metadata record: `true` refuses a translation that does not validate (422), `false` returns it with `xsd_valid: false`. Default: the `XSD_STRICT` setting. Also read from the query."
+            "description": "With `XSD_PATH` set: `true` refuses a translation that does not validate (422), `false` returns it with `xsd_valid: false`. Default: the `XSD_STRICT` setting. Also read from the query."
           },
           "include_log": {
             "anyOf": [
@@ -1682,12 +1705,12 @@
           "type": {
             "type": "string",
             "title": "Type",
-            "description": "What the upload was translated as: `alto` (ALTO XML) or `metadata` (AMČR XML)."
+            "description": "What the upload was translated as: always `metadata` (a metadata record)."
           },
           "filename": {
             "type": "string",
             "title": "Filename",
-            "description": "The translated file's name, e.g. `CTX000000003-1_en.alto.xml`."
+            "description": "The translated file's name, e.g. `C-000000102A_en.xml`."
           },
           "media_type": {
             "type": "string",
@@ -2114,6 +2137,6 @@
   },
   "x-atrium-record-schema": {
     "schema_version": "2.0",
-    "sha256": "8affc88a1d968c6dd7ad3215ce4ce79a1d0c4a7a97c8bbb2f41b319e2b7ba673"
+    "sha256": "eb9fc2cce33852ea4cc7fe1736d765b631356b7fa42a887e2a25ed2a8fc60ce9"
   }
 }
