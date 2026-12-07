@@ -108,8 +108,8 @@ Abridged, from a metadata run with LINDAT and the vocabulary:
 }
 ```
 
-The records committed in `data_samples/in-place_translated_files/xml/paradata/` are paradata 3.0, made with
-v2.0.1-beta: their `config` still holds `mode` and `fast_align`, which this version no longer writes.
+The record committed in `data_samples/in-place_translated_files/xml/paradata/` is paradata 3.0, as this version
+writes it.
 
 ## The record schema
 

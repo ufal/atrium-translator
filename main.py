@@ -675,7 +675,7 @@ def process_single_file(
     # response (atrium-project#53). See processors/limit_notes.py for why one collector per
     # call is sound.
     with collecting() as limit_notes, open(partial_log_path, "w", encoding="utf-8", newline="") as csv_file:
-        csv_writer = csv.writer(csv_file)
+        csv_writer = csv.writer(csv_file, lineterminator="\n")
         # `status` (last column): ok | rerun | untranslated | unsupported_lang — how the field's
         # translation was obtained, so a reviewer can go straight to the fields that were
         # flagged during processing (see utils.STATUS_*). `line_num` holds the field's XPath.

@@ -13,7 +13,7 @@ data_samples/
 │   ├── C-000000102A.xml              an invented fieldwork event, a bare <amcr:amcr> record
 │   └── C-L000000103.xml              an invented site, in an OAI-PMH envelope
 ├── vocabulary.csv                    the glossary (keyword-extract's curated list, see below)
-└── in-place_translated_files/        --output-mode replace (the default), made with v2.0.1-beta
+└── in-place_translated_files/        --output-mode replace (the default); its paradata name the version
     └── xml/                          the three records: <doc>_en.xml, <doc>_log.csv, paradata/
 ```
 

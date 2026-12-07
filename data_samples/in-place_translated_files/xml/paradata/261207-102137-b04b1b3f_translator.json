@@ -1,28 +1,26 @@
 {
   "schema_version": "3.0",
   "program": "translator",
-  "tool_version": "v2.0.1-beta",
+  "tool_version": "v2.0.2-beta",
   "repository": "https://github.com/ufal/atrium-translator",
-  "runner_ref": "",
+  "runner_ref": "8ba1c22e801343665fe9887db9de894906706af8",
   "docker_image": "",
   "python_version": "3.11.18 (main, Oct 26 2026, 15:28:55) [GCC 13.3.0]",
-  "run_id": "261201-091349",
-  "run_uuid": "urn:uuid:cb80d9d3-cb0b-4597-b4b0-025f8ca6cb6d",
+  "run_id": "261207-102137",
+  "run_uuid": "urn:uuid:b04b1b3f-78c3-450b-ab2d-2086b49b4d6f",
   "run_agent": "",
   "action_status": "completed",
-  "start_time": "2026-12-01T09:13:49.792213+00:00",
-  "end_time": "2026-12-01T09:14:10.017970+00:00",
-  "duration_seconds": 20.226,
+  "start_time": "2026-12-07T10:21:37.930258+00:00",
+  "end_time": "2026-12-07T10:21:57.779245+00:00",
+  "duration_seconds": 19.849,
   "config": {
     "source_lang": "cs",
     "target_lang": "en",
     "formats": "xml",
-    "mode": "metadata",
     "output_mode": "replace",
     "translation_backend": "lindat",
     "xsd_url": "https://api.aiscr.cz/schema/amcr/2.2/amcr.xsd",
     "xsd_strict": false,
-    "fast_align": false,
     "chunk_limit": 4000,
     "lang_id_model": "facebook/fasttext-language-identification",
     "translation_api": "https://lindat.mff.cuni.cz/services/translation/api/v2/",
@@ -128,7 +126,7 @@
     },
     {
       "name": "C-000000102A_log.csv",
-      "sha512": "e7adf9f4be06f623cba554681148d720d229abcf4807a3f15bcb27aaa99f840b05a6634bcc9211c447110164805e48a4ffeeb8f5a744a5db5e28cc670b7b6c8a",
+      "sha512": "6f659ec5a099fe59b015fdaa891ae042533589c84c498f5a30e0a5f799bccd7a709fa2db9ab8807142add6ed72703eba18cb58a4e03c11b143b43c6be38e9b6e",
       "media_type": "text/csv",
       "stored": false
     },
@@ -140,7 +138,7 @@
     },
     {
       "name": "C-TX-000000101_log.csv",
-      "sha512": "8db4e1bfcac4617094f1d2c03a54e8d601fd9b5f0fcb0abe9701d5520c71601703d53066754125e5146b0cdaee3cd52d04d72375848a4c16c38d497fc050647c",
+      "sha512": "e9fbe05a98b86713fc9b5384fd01fdda836e1d1c5aa11daee986984f4185a1b7183022690b5c4ea938b6a8e5c8cbe2679782876d08771caec64d9ead94610976",
       "media_type": "text/csv",
       "stored": false
     },
@@ -152,7 +150,7 @@
     },
     {
       "name": "C-L000000103_log.csv",
-      "sha512": "309aa93eb78a78afe001a86d7f7ce1dd5652f764646d691ee3fef0693a4cd9c4b5b3d6bf2cee639bf895bf779c8045df9f6890e93563d57183266c99a7253852",
+      "sha512": "91a12c08201c2dcb720a8bfc999269184ac15de26ad50315ba63865cab5aba39ac447c8e9c9b6f6578d772f062f48b299b1cc96844040c519bb8dbf303932b07",
       "media_type": "text/csv",
       "stored": false
     }
@@ -194,8 +192,8 @@
       "json": 0
     },
     "performance_per_minute": {
-      "xml": 8.8995,
-      "csv": 8.8995,
+      "xml": 9.0685,
+      "csv": 9.0685,
       "json": 0.0
     }
   },

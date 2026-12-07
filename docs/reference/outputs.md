@@ -15,8 +15,8 @@ files, and the same record and log when the request sends a record or asks for t
 | RO-Crate            | `ro-crate-metadata.json`                                                 | only from `atrium_rocrate.py`'s own CLI, run over finished records                               |
 
 The sample outputs in [data_samples/](../../data_samples/README.md) show the translated documents and logs of a
-`replace` run, for invented AMČR-shaped records. The folder was made with v2.0.1-beta and carries its paradata; it
-carries no record, since a run writes one only when `--document-json` gives it.
+`replace` run, for invented AMČR-shaped records. The folder carries the run's paradata, which name the version it
+was made with; it carries no record, since a run writes one only when `--document-json` gives it.
 
 ## Translation logs
 

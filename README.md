@@ -71,7 +71,7 @@ C-TX-000000000,,//amcr:amcr/amcr:dokument/amcr:popis,"Záchranný výzkum při s
 ```
 
 `out/paradata/` holds the run's paradata. [data_samples/in-place_translated_files/xml/](data_samples/in-place_translated_files/xml/) holds the output of
-the same run, made with v2.0.1-beta, with its paradata in `paradata/`
+the same run, with its paradata in `paradata/`
 ([data_samples/README.md](data_samples/README.md)). Releases before 2.0.0-beta are described by the README at their
 tag.
 
