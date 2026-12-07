@@ -22,12 +22,12 @@ design follows a strict server-client split:
 - **Client** 🪶 - [`scripts/atrium_translate.py`](scripts/atrium_translate.py), a
   **zero-dependency** stdlib-only script that agents call directly.
 - **Skill contract** 📜 - [`SKILL.md`](SKILL.md) tells the agent when and how to
-  use it: the job's field list, metadata vs ALTO (research) mode, language handling, error playbooks.
+  use it: the job's field list, language handling, error playbooks.
 
-For the batch CLI, vocabulary Tag-and-Protect tooling, backend evaluation, and full
-project documentation, see the
-[`test`](https://github.com/ufal/atrium-translator/tree/test) branch - this branch
-intentionally carries only what the skill needs.
+For the batch CLI, vocabulary Tag-and-Protect tooling and full project documentation, see the
+[`test`](https://github.com/ufal/atrium-translator/tree/test) branch; ALTO translation, the `ct2` backend and the
+backend evaluation are on the [`research`](https://github.com/ufal/atrium-translator/tree/research) branch. This
+branch intentionally carries only what the skill needs.
 
 ### Table of contents 📑
 
@@ -110,7 +110,6 @@ The script is idempotent and waits on `/ready` (readiness). Port defaults to `80
 ```bash
 python3 scripts/atrium_translate.py record.xml --xpaths fields.txt     # AMČR record → record_en.xml
 python3 scripts/atrium_translate.py record.xml --xpaths fields.txt -o - # XML to stdout
-python3 scripts/atrium_translate.py page.alto.xml                      # ALTO page (research)
 python3 scripts/atrium_translate.py --info                             # capabilities
 ```
 

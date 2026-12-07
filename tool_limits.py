@@ -10,7 +10,7 @@ restart of a long-running process and a test can set one.
 
 What happens over each limit — refused, processed in full with a ``sampled``/``split``
 note, or the job failed because content would be skipped (D13, atrium-project#84) — is
-said beside it. The LLM and CT2 limits apply only when that backend is the one
+said beside it. The LLM limits apply only when that backend is the one
 ``TRANSLATION_BACKEND`` selects; they are declared (and reported) regardless, so ``/info``
 does not depend on which backend happens to be imported.
 
@@ -30,7 +30,7 @@ MAX_UPLOAD = upload_limit(50)
 #: line break → ``split`` note.
 TRANSLATION_CHUNK_CHARS = limit("TRANSLATION_CHUNK_CHARS", 4000, unit="chars", minimum=100)
 
-#: How much of one segment (ALTO block, metadata field) the language identifier reads
+#: How much of one segment (a metadata field) the language identifier reads
 #: with ``source_lang=auto``. A longer segment's language is decided on its first N
 #: characters → ``sampled`` note.
 LANG_ID_SEGMENT_CHARS = limit("LANG_ID_SEGMENT_CHARS", 2000, unit="chars", minimum=1)
@@ -80,18 +80,6 @@ LLM_MAX_GLOSSARY_TERMS = limit("LLM_MAX_GLOSSARY_TERMS", 40, unit="terms")
 #: → ``sampled`` note (prompt context only).
 LLM_GLOSSARY_DESCRIPTION_CHARS = limit("LLM_GLOSSARY_DESCRIPTION_CHARS", 0, unit="chars", minimum=0)
 
-#: Longest input one CTranslate2 NMT request may have. A longer chunk is re-split and
-#: translated in full → ``split`` note (CTranslate2 would otherwise drop the rest silently).
-CT2_MAX_INPUT_TOKENS = limit("CT2_MAX_INPUT_TOKENS", 1024, unit="tokens", minimum=16)
-
-#: Output-token cap of one CTranslate2 reply. A reply that reaches it is treated as
-#: degenerate, never used as a translation.
-CT2_MAX_DECODING_TOKENS = limit("CT2_MAX_DECODING_TOKENS", 2048, unit="tokens", minimum=1)
-
-#: Vocabulary terms injected into one CTranslate2 EuroLLM prompt (with ``--vocabulary`` or ``VOCABULARY_PATH``).
-#: More matches → the longest go into the prompt → ``sampled`` note.
-CT2_MAX_GLOSSARY_TERMS = limit("CT2_MAX_GLOSSARY_TERMS", 40, unit="terms")
-
 LIMITS = LimitSet(
     MAX_UPLOAD,
     TRANSLATION_CHUNK_CHARS,
@@ -107,9 +95,6 @@ LIMITS = LimitSet(
     LLM_MAX_RETRIES,
     LLM_MAX_GLOSSARY_TERMS,
     LLM_GLOSSARY_DESCRIPTION_CHARS,
-    CT2_MAX_INPUT_TOKENS,
-    CT2_MAX_DECODING_TOKENS,
-    CT2_MAX_GLOSSARY_TERMS,
 )
 
 

@@ -33,7 +33,7 @@ archeolog,archaeologist,teater,4,https://teater.aiscr.cz/id/4,
 | `source` (optional)      | Which thesaurus the pair came from: `amcr` or `teater`.                                                                                                                                                               |
 | `source_id` (optional)   | The concept's id in that thesaurus: the AMČR `heslo` id (`HES-…`) or the TEATER concept id.                                                                                                                           |
 | `uri` (optional)         | The dereferenceable concept URI built from `source_id` (`https://api.aiscr.cz/id/…` or `https://teater.aiscr.cz/id/…`).                                                                                               |
-| `description` (optional) | The concept's scope note (`note_en`, else `note_cs`), cut to 500 characters. Read **by header name only**. Given to the LLM backend as context when `LLM_GLOSSARY_DESCRIPTION_CHARS` > 0; LINDAT and `ct2` ignore it. |
+| `description` (optional) | The concept's scope note (`note_en`, else `note_cs`), cut to 500 characters. Read **by header name only**. Given to the LLM backend as context when `LLM_GLOSSARY_DESCRIPTION_CHARS` > 0; LINDAT ignores it.          |
 
 Single-word entries should be lemmas (the singular, the infinitive): matching is by lemma and is number-neutral.
 
@@ -44,9 +44,7 @@ curates one list rather than two (agreed with AMČR). Each pair keeps its concep
 about half its terms, AMČR for few. AMČR asked for the LLM backend to translate "with the vocab, including
 descriptions, as one of the inputs"; `LLM_GLOSSARY_DESCRIPTION_CHARS` gives a matched term's description to the
 model beside the pair, and a longer description gives the prompt its first part, cut at a word (a `sampled` note).
-It stays off by default ([the decision](../decisions/backend-choice.md)). Only `openai_compatible` uses descriptions:
-EuroLLM-1.7B (`ct2`) echoed even the bare glossary into its output before its prompt was fixed, and its input budget
-is small.
+It stays off by default ([the decision](../decisions/backend-choice.md)). Only `openai_compatible` uses descriptions.
 
 ## The lemma form by language
 

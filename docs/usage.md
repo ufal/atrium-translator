@@ -1,7 +1,7 @@
 # Using the translator
 
 For users and integrators who want to translate their own documents. It answers how to install the translator and how
-to run it on ALTO pages and on metadata records. It also covers which output mode to choose, how to use and build the
+to run it on metadata records. It also covers which output mode to choose, how to use and build the
 vocabulary, how to run the Docker images and the service, and what to do when something goes wrong. Every flag is in
 [the command-line reference](reference/cli.md); every setting in [configuration.md](configuration.md). Deploying and
 operating the service, with every error and limit, is in [service/README.md](../service/README.md).
@@ -9,9 +9,8 @@ operating the service, with every error and limit, is in [service/README.md](../
 On this page, by task:
 
 - [Set it up](#set-up-the-translator)
-- [Choose ALTO or metadata mode](#choose-alto-or-metadata-mode)
+- [Know what a run reads](#what-a-run-reads)
 - [Translate AMČR metadata records](#translate-amčr-metadata-records)
-- [Translate ALTO pages](#translate-alto-pages), for research and batch use
 - [Choose replace or append](#choose-the-output-mode-replace-or-append)
 - [Use a vocabulary](#use-a-vocabulary)
 - [Build the vocabulary](#build-the-vocabulary)
@@ -38,21 +37,21 @@ pip install -r requirements.txt
 exists for your Python. Where none exists, pip builds it from source and needs one.
 
 The repository is not a pip-installable package: every command runs from the repository root, as
-`python main.py`. The optional backends have their own requirement files: `requirements-llm.txt` for
-`openai_compatible`, `requirements-ct2.txt` for `ct2`. The service needs `service/requirements.txt` as well.
+`python main.py`. The optional backend has its own requirement file, `requirements-llm.txt` for
+`openai_compatible`. The service needs `service/requirements.txt` as well.
 
-## Choose ALTO or metadata mode
+## What a run reads
 
-A file's **root element** decides when the command line names no mode. An `<alto>` root (any ALTO version) is
-translated as an ALTO page. Any other root is a metadata record, and its XPath targets come with the job: `--xpaths
-FILE` on the command line, `xpaths` in a `/translate` request. There is no default list: a metadata run whose list
-names no file, or holds no XPath, is refused before anything is translated (exit 1; the service answers 422). Naming
-`--alto`, `--xpaths` or `--formats` decides for the whole run instead; a file whose root
-says otherwise is still translated in the named mode, with a warning. `/translate` decides the same way, by the
-same function (`utils.xml_kind`), when `is_alto` is not sent.
+A run translates metadata records: the fields named by an XPath list that comes with the job, `--xpaths FILE` on the
+command line, `xpaths` in a `/translate` request. There is no default list: a run without one, or whose list names
+no file or holds no XPath, is refused before anything is translated (exit 1; the service answers 422).
 
-In a folder scanned without a mode flag, config.txt's `formats` only says which files are picked up; each file's
-root then decides. A file named on the command line without a mode flag is taken when it is XML, whatever its name.
+An ALTO file (an `<alto>` root, whatever its name) is refused: the translator does not translate full text. A folder
+scan leaves `*.alto.xml` out and says so; any other ALTO file fails its document (exit 3; the service answers 422,
+`alto_not_translated`). The command line and `/translate` tell it by the same function, `utils.xml_kind`.
+
+In a folder, config.txt's `formats` (`xml,txt`) says which files are picked up; a file named on the command line is
+taken when its name ends in one of them.
 
 Also:
 
@@ -66,7 +65,7 @@ Also:
 
 ## Translate AMČR metadata records
 
-Metadata mode translates the text of the elements that a list of XPaths names, one per line. It was designed for
+The translator translates the text of the elements that a list of XPaths names, one per line. It was designed for
 [AMČR](https://api.aiscr.cz/) records, bare or in OAI-PMH envelopes, and works with any well-formed XML and any
 namespace.
 
@@ -78,10 +77,8 @@ python main.py ./data_samples/my_documents --xpaths amcr-fields.example.txt --fo
     --xsd https://api.aiscr.cz/schema/amcr/2.2/amcr.xsd -o out
 ```
 
-- **`--formats`.** The shipped config.txt sets `formats = alto.xml`, so a folder scan picks up only `*.alto.xml`.
-  A command line with `--xpaths` and no `--formats` scans `xml,txt` instead and is a metadata run.
-- **A directory scan in metadata mode leaves `*.alto.xml` files out** and says so; a file named on the command
-  line is still processed.
+- **`--formats xml`** takes the records of a folder and leaves `.txt` URL lists out; config.txt's `xml,txt` takes
+  both.
 - **`--source_lang cs`** skips language detection, and with it the CC BY-NC FastText model, on a Czech-only
   corpus.
 - **`--xsd`** validates each record (inside an OAI-PMH envelope, each `oai:metadata` payload), logs each verdict
@@ -138,32 +135,6 @@ Each translated file is written to the output directory with a companion `_log.c
 ([the outputs](reference/outputs.md)). Without `-o`, the output directory is config.txt's `output`, a folder of the
 committed samples, so the examples on this page pass `-o`.
 
-## Translate ALTO pages
-
-ALTO translation is for research and batch use; it is not part of the AMČR pipeline. An `<alto>` root is enough: without a mode flag each file's root element decides. `--alto`, or `--formats` with
-`alto.xml` on the command line, makes the whole run ALTO. ALTO mode translates the `CONTENT` attributes of the
-`String` elements and nothing else.
-
-```bash
-python main.py ./data_samples/my_documents --alto --formats alto.xml --target_lang en -o out
-```
-
-In config.txt, `formats = alto.xml` (the shipped value) only says which files a folder scan picks up. The default
-target language is English (`en`).
-
-An example:
-
-- Input: [sample.alto.xml](../data_samples/my_documents/sample.alto.xml), a synthetic two-line page
-- Output, `replace`: [sample_en.alto.xml](../data_samples/in-place_translated_files/alto/sample_en.alto.xml)
-
-Each `TextBlock` is translated as a whole, for the quality of the translation. The words are then distributed back
-over the `String` elements of each `TextLine`, so the layout of the page is kept. How:
-[ALTO dual-pass reconstruction](how-it-works.md#alto-dual-pass-reconstruction).
-
-`--fast-align` places each line's words by its source word count instead of translating each line as an anchor:
-far fewer requests, slightly coarser line splits. Without it, a line whose own translation cannot anchor its words
-even after the re-run fails the file (exit 3; the service answers 422).
-
 ## Choose the output mode: replace or append
 
 A translation can be written into a document in two ways. It is a switch, so a real corpus can settle which one fits
@@ -202,34 +173,10 @@ valid AMČR record, use `replace`. `append` stays available for consumers that r
 a run that appends to AMČR records logs one warning saying so.
 
 `--xsd` resolves the schema's own imports: AMČR 2.2 imports W3C's `xml.xsd` for `xml:lang`, which is served
-locally, since lxml's libxml2 fetches nothing over HTTP. Validation applies to metadata output only.
-
-**ALTO in `append` mode keeps the source and adds the translation as an `ALTERNATIVE`.** Every `String` keeps its
-`CONTENT`, so the scanned text and its geometry are untouched. It also gains ALTO's own element for "an alternative
-for the word", carrying the same English that `replace` would have written into that box:
-
-```xml
-<TextBlock ID="B1" LANG="cs">
-  <TextLine ID="L1">
-    <String CONTENT="Záchranný" HPOS="…" …><ALTERNATIVE PURPOSE="translation:en">Rescue</ALTERNATIVE></String>
-    <String CONTENT="výzkum" HPOS="…" …><ALTERNATIVE PURPOSE="translation:en">archaeological research</ALTERNATIVE></String>
-  </TextLine>
-</TextBlock>
-```
-
-The block keeps, or gains, its **source** `LANG`, because its `CONTENT` is still in the source language; the
-translation half is labelled by the `PURPOSE`. The `String` inventory stays one to one with the source. The split
-per `String` is still one block translation distributed over the scanned boxes
-([ALTO dual-pass reconstruction](how-it-works.md#alto-dual-pass-reconstruction)), not a word-by-word translation.
-`PURPOSE` exists on `ALTERNATIVE` from ALTO 2.1 on. ALTO `append` output **is** schema-valid: the source, `replace`
-and `append` ALTO samples all validate against ALTO 3.1.
-
-**ALTO in `replace` mode** writes the English into `CONTENT`. It moves any language label the block already carries
-(ABBYY writes `LANG="cs"` or `"sk"`) to the target language, so the output does not claim Czech for English text. An
-unlabelled input stays unlabelled.
+locally, since lxml's libxml2 fetches nothing over HTTP.
 
 **`append` is idempotent.** Its output describes itself. A second pass over an already translated document skips those
-fields, and ALTO blocks that already carry a translation `ALTERNATIVE`, instead of translating English into English.
+fields instead of translating English into English.
 `replace` output carries no such marker.
 
 The mode is recorded in the run's paradata (the `translations` parameter, per document), so an output always says
@@ -254,7 +201,7 @@ config.txt key that names a missing file is ignored. Clear `vocabulary =` in con
 The service applies a vocabulary only when the deployment sets `VOCABULARY_PATH`.
 
 With the `lindat` backend the terms are protected by Tag-and-Protect, which calls UDPipe to match single words by
-lemma. The `openai_compatible` and `ct2` backends get the matching terms as a glossary in the prompt. Without a
+lemma. The `openai_compatible` backend gets the matching terms as a glossary in the prompt. Without a
 vocabulary no UDPipe call is made. How each works:
 [Vocabulary protection](how-it-works.md#vocabulary-protection); the CSV format and the lemma forms per language:
 [reference/vocabulary.md](reference/vocabulary.md).
@@ -325,9 +272,9 @@ Two images are published, one per entry point. Both are built from the same `Doc
 `<version>` is the release without its leading `v` (`2.0.0-beta` for release `v2.0.0-beta`), or `latest`. The
 `-api` suffix belongs to the image **name**, not the tag: `ghcr.io/ufal/atrium-translator-api:2.0.0-beta`. A tag
 such as `atrium-translator:1.6.1-beta-api` is never published. The images carry `data_samples/my_documents/` and
-the vocabulary, not the sample outputs, and neither includes the `ct2` dependencies.
+the vocabulary, not the sample outputs.
 
-The batch image passes its arguments to `main.py` (`docker run IMAGE /data/input --alto …`). Its entry point, the
+The batch image passes its arguments to `main.py` (`docker run IMAGE /data/input --xpaths /data/fields.txt …`). Its entry point, the
 hub-canonical `container_entrypoint.py`, lets a first argument that names a shell or Python run that program instead
 (`docker run IMAGE /bin/sh job.sh`, `docker run IMAGE python3 /app/main.py --help`), so a job script can run in the
 image. Only those interpreters run: an input file that happens to be executable is still
@@ -335,7 +282,7 @@ translated. `main.py` is found by its absolute path, so the container may start 
 
 ### Batch translation
 
-Run without arguments, the batch image prints the command-line help (since 2.0.1-beta; before, it ran an ALTO job).
+Run without arguments, the batch image prints the command-line help (since 2.0.1-beta).
 
 ```bash
 # AMČR metadata records (./data/input holds the *.xml records, ./data/fields.txt the job's field list; the image
@@ -346,11 +293,6 @@ docker run --rm --user "$(id -u):0" -v "$PWD/data:/data" \
   ghcr.io/ufal/atrium-translator:<version> \
   /data/input --xpaths /data/fields.txt --formats xml --source_lang cs --target_lang en \
   --output-mode replace --xsd https://api.aiscr.cz/schema/amcr/2.2/amcr.xsd -o /data/output
-
-# ALTO pages, for research use only (not a pipeline step): ./data/input holds the ALTO XML
-docker run --rm --user "$(id -u):0" -v "$PWD/data:/data" \
-  ghcr.io/ufal/atrium-translator:<version> \
-  /data/input --alto --formats alto.xml --target_lang en -o /data/output
 ```
 
 **Run as yourself, so the container can write `./data`.** The image runs as uid 10001 by default, and `./data`
@@ -393,17 +335,17 @@ The same pipeline behind `POST /translate`. Its start, request fields, responses
 
 ```bash
 curl --fail-with-body -sS -X POST localhost:8000/translate \
-     -F "file=@data_samples/my_documents/C-TX-000000101.xml" -F "xpaths=<amcr-fields.example.txt" -F "is_alto=false" \
+     -F "file=@data_samples/my_documents/C-TX-000000101.xml" -F "xpaths=<amcr-fields.example.txt" \
      -F "source_lang=cs" -F "output_mode=replace" -o C-TX-000000101_en.xml
 ```
 
 `xpaths` is the field list, one XPath per line: `-F "xpaths=<FILE"` sends a file's content as the field. Without it
-a metadata record is refused (422, `cause` `missing_xpaths`), and so is a list with an XPath that cannot be evaluated (422, `cause` `invalid_xpaths`; on the command line, exit 1), before anything is translated.
+a record is refused (422, `cause` `missing_xpaths`), and so is a list with an XPath that cannot be evaluated (422, `cause` `invalid_xpaths`; on the command line, exit 1), before anything is translated.
 
 `output_mode=append` works the same way, but its AMČR output does not validate against AMČR 2.2 (above).
-`is_alto`, `source_lang`, `target_lang`, `output_mode`, `response_format`, `fast_align`, `include_record`,
-`include_log` and `xsd_strict` are accepted **either** as multipart form fields or as query-string parameters. A
-boolean that cannot be read is refused (422) from either place, so `?is_alto=ture` is an error and not ALTO.
+`source_lang`, `target_lang`, `output_mode`, `response_format`, `include_record`, `include_log` and `xsd_strict` are
+accepted **either** as multipart form fields or as query-string parameters. A boolean that cannot be read is refused
+(422) from either place, so `?include_log=ture` is an error, not `false`.
 
 The service is stateless: per-request scratch lives in a temporary directory that ends with the request, so
 replicas scale horizontally. It has no authentication or rate limiting. `/translate` does unbounded outbound work
@@ -415,49 +357,47 @@ directly on the public internet.
 Under record schema 2.0 the translator is not a stage of the document pipeline and writes nothing into the record:
 the pilot's job is `metadata` → `metadata-en` with the field list AMČR sends. The record options stay: a record
 given with `--document-json` names the outputs by its `doc_id` and is handed back with nothing added. Without one,
-no record is written. For example, an ALTO page of a document whose record you have:
+no record is written. For example:
 
 ```bash
-python main.py <doc>-1.alto.xml --alto --formats alto.xml --source_lang cs --target_lang en -o out \
+python main.py <file>.xml --xpaths amcr-fields.example.txt --source_lang cs --target_lang en -o out \
     --document-json <doc>.document.json --document-json-out out/<doc>.document.json
 ```
 
-The record comes in and goes out with nothing added. Its `doc_id` is **inherited**, never re-derived from the
-page's file name, because the input is a page (`…-1.alto.xml`), not the document. The stages before and after,
+The record comes in and goes out with nothing added. Its `doc_id` is **inherited**, never re-derived from the input's
+file name, which need not be the document's. The stages before and after,
 and how the AMČR deployment chains them: the
 [hub's workflow page](https://ufal.github.io/atrium-project/workflows/translator/).
 
 ## Call it from a coding agent
 
 The `agent-skill` branch packages the HTTP service as an Agent Skill, so a coding agent can translate a file by
-calling a running service. Its client sends no field list, so against this release's service it translates ALTO
-pages only: a metadata record sent through it is refused (422, `cause` `missing_xpaths`). Installation and the
+calling a running service. Its client sends no field list, so this release's service refuses what it sends: a record
+with 422 `missing_xpaths`, an ALTO page with 422 `alto_not_translated`. Installation and the
 contract it relies on: [Agent skills](https://ufal.github.io/atrium-project/agent-skills/) on the hub.
 
 ## The command line and the service
 
-Both entry points run one code path. It covers the mode decision (`utils.xml_kind`), the file naming
+Both entry points run one code path. It covers the ALTO refusal (`utils.xml_kind`), the file naming
 (`main.translated_filename`), `main.process_single_file` for the translation, the log and the record, and the
 paradata's keys. `main.build_run_config` builds the run's parameters, and `main.run_outcome_config` what it counted:
 protected vocabulary terms, LINDAT's degenerate replies and the XSD verdicts.
 
-A scratch harness compared the two on 256 combinations, with one stub backend and language detector on both
-sides. The combinations covered ALTO named `.alto.xml` and `.xml`, and an AMČR record; the mode detected and
-named; `cs` and `auto`; `replace` and `append`; `--fast-align`; a vocabulary; a seed record; and no XSD, a passing
-one, a failing one and a strict one. The XML, the log, the record and the paradata's keys and values were equal in
-every case but the strict-XSD one in the table.
+A scratch harness compared the two (v1.6.0-beta), with one stub backend and language detector on both sides, across
+`cs` and `auto`, `replace` and `append`, a vocabulary, a seed record, and no XSD, a passing one, a failing one and a
+strict one. The XML, the log, the record and the paradata's keys and values were equal in every case but the
+strict-XSD one in the table.
 [tests/test_cli_service_parity.py](../tests/test_cli_service_parity.py) keeps the main cases.
 
 | Input or setting     | Command line                                                                                       | Service                                                                                      | Same?                                                                                                                                   |
 |----------------------|----------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
 | How much per run     | a file, a folder, a `.txt` list of URLs                                                            | one XML document per request                                                                 | differs: the service is stateless and fetches no URLs                                                                                   |
-| ALTO or metadata     | the root element, unless `--alto`, `--xpaths` or `--formats`                                       | the root element, unless `is_alto`                                                           | the same                                                                                                                                |
+| An ALTO file         | refused: a folder scan leaves `*.alto.xml` out; any other fails its document (exit 3)              | 422 `alto_not_translated`                                                                    | the same refusal                                                                                                                        |
 | Source language      | `--source_lang`, config.txt `source_lang`, else `cs`                                               | `source_lang`, else `auto`                                                                   | the same when given; the defaults differ                                                                                                |
 | Target language      | `--target_lang`, config.txt `target_lang`, else `en`                                               | `target_lang` (a form field or query parameter), else `en`                                   | the same default; both can be changed                                                                                                   |
 | Fallback language    | `--default-source-lang`, config.txt, `DEFAULT_SOURCE_LANG`, `cs`                                   | `DEFAULT_SOURCE_LANG`, `cs`                                                                  | the same rule, set per deployment                                                                                                       |
 | Output mode          | `--output-mode`, config.txt, `OUTPUT_MODE`, `replace`                                              | `output_mode`, `OUTPUT_MODE`, `replace`                                                      | the same; an unknown value: `--output-mode` refuses it, the service warns and uses `replace`                                            |
-| `--fast-align`       | a flag                                                                                             | `fast_align=true`                                                                            | the same                                                                                                                                |
-| XPath targets        | `--xpaths FILE`, per run; no default; a file that names no XPath is refused (exit 1)               | `xpaths`, per request; without it a metadata request is refused (422)                        | the same list, sent with each job                                                                                                       |
+| XPath targets        | `--xpaths FILE`, per run; no default; a file that names no XPath is refused (exit 1)               | `xpaths`, per request; without it a request is refused (422)                                 | the same list, sent with each job                                                                                                       |
 | Backend, vocabulary  | `--backend`, `--vocabulary` or config.txt                                                          | `TRANSLATION_BACKEND`, `VOCABULARY_PATH`                                                     | differs: set per deployment                                                                                                             |
 | XSD validation       | `--xsd` (a URL or a path), `--xsd-strict`                                                          | `XSD_PATH` (a local file, loaded at startup), `xsd_strict`; the verdict in the answer        | the same verdict; the service never fetches a schema                                                                                    |
 | A strict XSD failure | nothing is written for the document, which fails (exit 3) and is listed as skipped in the paradata | 422 `xsd_validation_failed`, no XML                                                          | the same: an invalid translation is not a result (D13)                                                                                  |
@@ -468,19 +408,19 @@ every case but the strict-XSD one in the table.
 
 ## Troubleshooting
 
-| Symptom                                              | Cause                                                                                                                                                                                                                                  | Fix                                                                                                        |
-|------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------|
-| `.env` values have no effect under `python main.py`  | `.env` is read by Compose (`env_file`) for the container; `main.py` reads only the process environment                                                                                                                                 | export the variables (`set -a; . ./.env; set +a`), or run through Compose                                  |
-| `EACCES` writing to `./data` under Docker            | the host directory is not writable by uid 10001, the image's default user                                                                                                                                                              | run with `--user "$(id -u):0"`; under Compose set `ATRIUM_UID` in `.env`                                   |
-| A metadata run finds nothing and exits 2             | a folder of records scanned with config.txt's `formats = alto.xml`, which picks up only `*.alto.xml`                                                                                                                                   | pass `--xpaths`, or `--formats xml` (`xml,txt` for a URL list)                                             |
-| The run exits 1 before translating                   | a refused language pair, a field list that names no file or holds no XPath, a missing vocabulary file, an XSD that cannot be loaded, or a backend that cannot start; the `[ERROR]` line names which                                    | fix what the line names                                                                                    |
-| Container reports healthy, nothing can reach it      | `HOST=127.0.0.1` binds inside the container only                                                                                                                                                                                       | leave `HOST` unset (it defaults to `0.0.0.0`)                                                              |
-| Every block is translated as the default language    | the FastText model could not be downloaded or loaded, so nothing is detected and the fallbacks decide                                                                                                                                  | check `GET /health?deep=true`, which reports it; or pass `--source_lang`, which skips detection            |
-| `/translate` answers 422 for a metadata file         | no `xpaths` sent with the request (`cause: "missing_xpaths"`): the field list comes with each job                                                                                                                                      | send the list as `xpaths`, one XPath per line                                                              |
-| A translation run is slow, with no error             | page batches fell back to one request per item, after a line-count mismatch, an implausible reply or a transport error                                                                                                                 | read the per-document `WARNING` summary, which counts each cause                                           |
-| `LINDAT: N degenerate reply(ies) re-requested`       | the translation service answered some requests with a looping or empty reply; each was asked again                                                                                                                                     | nothing: the guard recovered them, at the cost of time. A reply it cannot recover fails the run (next row) |
-| The run fails with `limit_exceeded` (exit 3, or 422) | a segment stayed degenerate after the end-of-document re-run; an untranslated field is not a result, so the job fails and the command line stops                                                                                       | run it again later; raise `LINDAT_GUARD_RETRIES` / `TRANSLATION_RERUN_ROUNDS` if it recurs                 |
-| Rows marked `unsupported_lang` in `_log.csv`         | with `--source_lang auto`, FastText was confident the segment is a language the backend cannot translate (Latin, Hungarian on LINDAT); it was translated from the fallback language, as the paradata's `translations` parameter counts | review those rows; translate them with a backend that has the language (`ct2`), or pass `--source_lang`    |
-| `XSD validation failed` on an `append` AMČR record   | AMČR 2.2 accepts neither `xml:lang` on the translated field nor its repeated sibling                                                                                                                                                   | expected for `append`; use `replace` where the record must validate                                        |
-| The TEATER harvest yields nothing, with an SSL error | `teater.aiscr.cz` serves an incomplete certificate chain                                                                                                                                                                               | point `REQUESTS_CA_BUNDLE` at a bundle with the missing intermediate ([above](#build-the-vocabulary))      |
-| Container exits 143                                  | a clean SIGTERM drain                                                                                                                                                                                                                  | expected; not a failure                                                                                    |
+| Symptom                                              | Cause                                                                                                                                                                                                                                  | Fix                                                                                                                                                  |
+|------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `.env` values have no effect under `python main.py`  | `.env` is read by Compose (`env_file`) for the container; `main.py` reads only the process environment                                                                                                                                 | export the variables (`set -a; . ./.env; set +a`), or run through Compose                                                                            |
+| `EACCES` writing to `./data` under Docker            | the host directory is not writable by uid 10001, the image's default user                                                                                                                                                              | run with `--user "$(id -u):0"`; under Compose set `ATRIUM_UID` in `.env`                                                                             |
+| A run finds nothing and exits 2                      | `--formats` names no extension the folder's files have (`*.alto.xml` files are left out on purpose)                                                                                                                                    | pass `--formats xml` (`xml,txt` for a URL list)                                                                                                      |
+| The run exits 1 before translating                   | a refused language pair, a field list that names no file or holds no XPath, a missing vocabulary file, an XSD that cannot be loaded, or a backend that cannot start; the `[ERROR]` line names which                                    | fix what the line names                                                                                                                              |
+| Container reports healthy, nothing can reach it      | `HOST=127.0.0.1` binds inside the container only                                                                                                                                                                                       | leave `HOST` unset (it defaults to `0.0.0.0`)                                                                                                        |
+| `--source_lang auto` is refused (exit 1; 501)        | the FastText model could not be downloaded or loaded, so nothing can be detected (`dependency_missing`)                                                                                                                                | check `GET /health?deep=true`, which names the reason; or pass `--source_lang`, which skips detection                                                |
+| `/translate` answers 422 `missing_xpaths`            | no `xpaths` sent with the request: the field list comes with each job                                                                                                                                                                  | send the list as `xpaths`, one XPath per line                                                                                                        |
+| An ALTO file is refused (exit 3; 422)                | the translator translates metadata records only, not the full text of a page (`alto_not_translated`)                                                                                                                                   | send a metadata record                                                                                                                               |
+| `LINDAT: N degenerate reply(ies) re-requested`       | the translation service answered some requests with a looping or empty reply; each was asked again                                                                                                                                     | nothing: the guard recovered them, at the cost of time. A reply it cannot recover fails the run (next row)                                           |
+| The run fails with `limit_exceeded` (exit 3, or 422) | a field stayed degenerate after the end-of-document re-run; an untranslated field is not a result, so the job fails and the command line stops                                                                                         | run it again later; raise `LINDAT_GUARD_RETRIES` / `TRANSLATION_RERUN_ROUNDS` if it recurs                                                           |
+| Rows marked `unsupported_lang` in `_log.csv`         | with `--source_lang auto`, FastText was confident the segment is a language the backend cannot translate (Latin, Hungarian on LINDAT); it was translated from the fallback language, as the paradata's `translations` parameter counts | review those rows; translate them with a backend that has the language (an LLM), or pass `--source_lang`                                             |
+| `XSD validation failed` on an `append` AMČR record   | AMČR 2.2 accepts neither `xml:lang` on the translated field nor its repeated sibling                                                                                                                                                   | expected for `append`; use `replace` where the record must validate                                                                                  |
+| The TEATER harvest yields nothing, with an SSL error | `teater.aiscr.cz` serves an incomplete certificate chain                                                                                                                                                                               | point `REQUESTS_CA_BUNDLE` at a bundle with the missing intermediate ([above](#build-the-vocabulary))                                                |
+| Container exits 143                                  | a clean SIGTERM drain                                                                                                                                                                                                                  | expected; not a failure                                                                                                                              |

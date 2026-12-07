@@ -110,8 +110,8 @@ USER atrium
 # job's own working directory, where the old relative `python main.py` failed. It ends in os.execv,
 # so the program is PID 1.
 ENTRYPOINT ["python", "/app/container_entrypoint.py", "/app/main.py"]
-# Without arguments the image prints the command-line help: a metadata job needs the field list it is given
-# (atrium-project#84, D34), and ALTO translation is research use, not a default (it was the CMD before 2.0.1-beta).
+# Without arguments the image prints the command-line help: a job needs the field list it is given
+# (atrium-project#84, D34).
 CMD ["--help"]
 
 
