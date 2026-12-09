@@ -70,8 +70,9 @@ coincided with the degenerate replies that motivated the guard — and commit a 
 its paradata into the folder's `paradata/`; commit them with the folder, as the run wrote them (the whitespace hooks
 leave the sample folders alone, so the SHA-512s in the paradata still match; keep the logs' line ends, as the run
 wrote them, for the same reason). The paradata `config` holds the run's settings; the records are its `metadata`
-inputs and `metadata-en` outputs, and the vocabulary, the field list, a local XSD and each `_log.csv` are entries by
-file name and SHA-512, never by the path the command line was given (atrium-project#84).
+inputs and `metadata-en` outputs. The vocabulary, the field list and a local XSD are parameters, and each `_log.csv`
+is an output entry; all are named by file name and SHA-512, never by the path the command line was given
+(atrium-project#84). Samples written before 2.1.0-beta name the first three as input entries.
 
 ```bash
 # AMČR-shaped metadata, LINDAT, replace: the production shape
