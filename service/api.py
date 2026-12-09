@@ -648,7 +648,7 @@ async def verify_content_type(request: Request):
     "/translate",
     dependencies=[Depends(verify_content_type)],
     response_model=None,
-    responses={200: {"model": TranslateResponse, **_TRANSLATE_200}, **error_responses(413, 415, 501, 503)},
+    responses={200: {"model": TranslateResponse, **_TRANSLATE_200}, **error_responses(409, 413, 415, 501, 503)},
 )
 async def translate_document(
     request: Request,

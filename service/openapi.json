@@ -168,6 +168,16 @@
               }
             }
           },
+          "409": {
+            "description": "The resource is not in a state that allows this request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "413": {
             "description": "The request content is over a limit (`reason: limit_exceeded`). Split the input or raise the limit.",
             "content": {

@@ -1360,7 +1360,8 @@ Documentation only; no code, test or configuration change.
     run in the translator's block: `paradata_job` with `response_format=json`, or the part `paradata-job.json` of
     `multipart/mixed`.
     * A bare XML answer cannot carry it, so that request is refused (422 `invalid_paradata_job`).
-    * A part that is not a job crate also gets 422; a re-run under `ATRIUM_PARADATA_JOB_ON_RERUN=fail` gets 409.
+    * A part that is not a job crate also gets 422; a re-run under `ATRIUM_PARADATA_JOB_ON_RERUN=fail` gets 409,
+      which `/translate` declares (the hub's follow-up rule).
     * `service/openapi.json` is re-exported.
   * **The vocabulary, a local XSD and the field list are parameters**, not `object`: `vocabulary`, `xsd` and
     `xpaths_file`, each `{name, sha512}` (`main.run_file_parameters`, which replaces `run_input_files`). They shaped
