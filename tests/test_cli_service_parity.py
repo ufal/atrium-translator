@@ -192,7 +192,8 @@ def _assert_same_paradata(cli: dict, service: dict) -> None:
     assert cli["action_status"] == service["action_status"] == "completed"
     strip = lambda cfg: {k: v for k, v in cfg.items() if k not in _ENTRY_POINT_KEYS}  # noqa: E731
     assert strip(cli["config"]) == strip(service["config"])
-    assert cli["parameters"] == service["parameters"]
+    # The command line's field list is a file it read (`xpaths_file`); a service call gets the list itself.
+    assert {k: v for k, v in cli["parameters"].items() if k != "xpaths_file"} == service["parameters"]
     assert _distributions(cli["inputs"]) == _distributions(service["inputs"])
     assert [n for n, _ in _distributions(cli["outputs"])] == [n for n, _ in _distributions(service["outputs"])]
     assert sorted(c["name"] for c in cli["components"]) == sorted(c["name"] for c in service["components"])
@@ -472,18 +473,21 @@ def test_both_entry_points_name_the_vocabulary_and_xsd_as_input_entries(stub, mo
     service_record = response.json()["paradata"]["paradataRecord"]
 
     files = {
-        "vocabulary.csv": hashlib.sha512(vocab.read_bytes()).hexdigest(),
-        "amcr.xsd": hashlib.sha512(xsd.read_bytes()).hexdigest(),
+        "vocabulary": ("vocabulary.csv", hashlib.sha512(vocab.read_bytes()).hexdigest()),
+        "xsd": ("amcr.xsd", hashlib.sha512(xsd.read_bytes()).hexdigest()),
     }
     for record in (cli_record, service_record):
         config = record["config"]
         assert not {"input_path", "output_dir", "vocabulary", "vocabulary_sha512"} & set(config)
-        assert config["xsd_url"] == "", "a local XSD is an input entry, not a setting"
-        entries = {e["name"]: e for e in record["inputs"] if e["stored"] is False}
-        for name, sha512 in files.items():
-            assert re.fullmatch(r"[0-9a-f]{128}", entries[name]["sha512"]) and entries[name]["sha512"] == sha512
+        assert config["xsd_url"] == "", "a local XSD is a parameter by name and SHA-512, not a setting"
+        # atrium-project#84 Q23: parameters by file name and SHA-512, not the action's `object`, so the
+        # stored `paradata/metadata-en` reads `metadata` alone.
+        for key, (name, sha512) in files.items():
+            entry = record["parameters"][key]
+            assert entry == {"name": name, "sha512": sha512} and re.fullmatch(r"[0-9a-f]{128}", entry["sha512"])
+        assert not {"vocabulary.csv", "amcr.xsd", "fields.txt"} & {e["name"] for e in record["inputs"]}
         assert str(tmp_path) not in json.dumps(record)
-    assert "fields.txt" in {e["name"] for e in cli_record["inputs"]}, "the command line's field list"
+    assert cli_record["parameters"]["xpaths_file"]["name"] == "fields.txt", "the command line's field list"
     assert info["vocabulary"]["sha256"] == hashlib.sha256(vocab.read_bytes()).hexdigest()
     assert "sha512" not in info["vocabulary"]
 

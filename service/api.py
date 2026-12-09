@@ -46,7 +46,7 @@ from main import (
     log_backend_components,
     process_single_file,
     record_doc_id,
-    run_input_files,
+    run_file_parameters,
     run_outcome_config,
     translated_filename,
     xsd_error_text,
@@ -74,10 +74,13 @@ from utils import (
 # enforced by para-drift.reusable.yml.
 try:
     from .atrium_service import (
+        JOB_MEMBER,
+        JOB_PART_DESCRIPTION,
         AtriumDocument,
         AtriumHTTPError,
         CreateAction,
         InfoBase,
+        JobCrate,
         LimitNote,
         ServiceState,
         add_cors,
@@ -88,7 +91,9 @@ try:
         build_info,
         error_body,
         error_responses,
+        job_with_action,
         operation_id,
+        parse_job_part,
         parse_record_part,
         read_tool_version,
         read_upload_bounded,
@@ -96,10 +101,13 @@ try:
     )
 except ImportError:
     from atrium_service import (
+        JOB_MEMBER,
+        JOB_PART_DESCRIPTION,
         AtriumDocument,
         AtriumHTTPError,
         CreateAction,
         InfoBase,
+        JobCrate,
         LimitNote,
         ServiceState,
         add_cors,
@@ -110,7 +118,9 @@ except ImportError:
         build_info,
         error_body,
         error_responses,
+        job_with_action,
         operation_id,
+        parse_job_part,
         parse_record_part,
         read_tool_version,
         read_upload_bounded,
@@ -204,8 +214,15 @@ class TranslateResponse(BaseModel):
     paradata: Optional[CreateAction] = Field(
         description=(
             "The call's paradata: its Process Run Crate `CreateAction` (paradata 3.0, atrium-project#84). For a "
-            "metadata record, `object` is `metadata` and `result` is `metadata-en`, each by SHA-512; the field list "
-            "and the language pair are parameters."
+            "metadata record, `object` is `metadata` and `result` is `metadata-en`, each by SHA-512; the field list, "
+            "the language pair, and the vocabulary and XSD (by file name and SHA-512) are parameters."
+        ),
+    )
+    paradata_job: Optional[JobCrate] = Field(
+        None,
+        description=(
+            "Only when the request sent `paradata_job`: the document's job crate with this call's run added to the "
+            "translator's block; every other block is as it was sent (atrium-project#84). Pass it on."
         ),
     )
 
@@ -244,7 +261,8 @@ _TRANSLATE_200: Dict[str, Any] = {
     "description": (
         "The translated XML (`application/xml`, as an attachment). With a record sent, `multipart/mixed`: the "
         "XML, the record (`application/json`), `limits_applied.json` and `paradata.json` (the call's Process Run "
-        "Crate `CreateAction`, `application/ld+json`). With `response_format=json`, one `TranslateResponse`."
+        "Crate `CreateAction`, `application/ld+json`), and `paradata-job.json` when a `paradata_job` was sent. With "
+        "`response_format=json`, one `TranslateResponse`."
     ),
     "headers": {
         LIMITS_HEADER: {
@@ -257,6 +275,13 @@ _TRANSLATE_200: Dict[str, Any] = {
         "multipart/mixed": {"schema": {"type": "string"}},
     },
 }
+
+
+#: Why a `paradata_job` is refused with an answer that is bare XML (atrium-project#84 Q23).
+_JOB_NEEDS_A_PLACE = (
+    "A paradata_job comes back in the answer, and a bare XML answer cannot carry it: ask response_format=json, or "
+    "send the record or include_log=true (multipart/mixed carries it as paradata-job.json)."
+)
 
 
 def _reject_oversized_envelope(request: Request) -> None:
@@ -705,6 +730,14 @@ async def translate_document(
             "`document_json` and the log as `log_csv`. Also read from the query."
         ),
     ),
+    paradata_job: UploadFile = File(
+        None,
+        description=(
+            JOB_PART_DESCRIPTION + " Returned as `paradata_job` with `response_format=json`, or as the part "
+            "`paradata-job.json` of the multipart/mixed answer; a bare XML answer cannot carry it (422)."
+        ),
+        json_schema_extra={"contentMediaType": "application/json"},
+    ),
 ):
     _refuse_if_draining()
 
@@ -811,6 +844,14 @@ async def translate_document(
         if parse_record_part(raw, "document_json") is not None:
             baseline_bytes = raw
 
+    # The document's job crate (atrium-project#84 Q23), opened and checked before any translation. A
+    # bare XML answer has no place for it: such a request is refused rather than losing the run.
+    job = None
+    if paradata_job is not None:
+        job = parse_job_part(await read_upload_bounded(paradata_job, upload_mb, "paradata_job"))
+    if job is not None and response_format != "json" and baseline_bytes is None and not include_log:
+        raise AtriumHTTPError(422, _JOB_NEEDS_A_PLACE, reason="invalid_paradata_job")
+
     with tempfile.TemporaryDirectory() as tmpdir:
         work_dir = Path(tmpdir)
         input_path = work_dir / upload_name
@@ -904,13 +945,12 @@ async def translate_document(
             output_types=["xml", "csv", "json"],
             config_dir=_PARA_CONFIG_DIR,
         ) as logger:
-            # The vocabulary and the XSD this call used, by file name and SHA-512 (decisions 1, 2).
-            logger.add_input_files(
-                *run_input_files(
-                    vocabulary=models.get("vocabulary_path") if vocabulary_info else None,
-                    xsd=models.get("xsd_path") if xsd_schema is not None else None,
-                )
-            )
+            # The vocabulary and the XSD this call used: parameters, by file name and SHA-512 (#84 Q23).
+            for key, value in run_file_parameters(
+                vocabulary=models.get("vocabulary_path") if vocabulary_info else None,
+                xsd=models.get("xsd_path") if xsd_schema is not None else None,
+            ).items():
+                logger.set_parameter(key, value)
             # The field list shaped the translation (D34): a parameter, never field text.
             logger.set_parameter("xpaths", xpaths_list)
             # Off the event loop (issue #55): process_single_file() chunks the document
@@ -1005,10 +1045,14 @@ async def translate_document(
             if log_path.is_file():
                 log_name, log_bytes = log_path.name, log_path.read_bytes()
 
-    # The run as its CreateAction (paradata 3.0), in the two shapes that have a place for it.
+    # The run as its CreateAction (paradata 3.0), in the two shapes that have a place for it, and
+    # the job crate with it in the translator's block (atrium-project#84 Q23).
     action = None
     if response_format == "json" or json_bytes or log_bytes:
         action = _run_action(logger)
+    if job is not None and action is None:
+        raise AtriumHTTPError(422, _JOB_NEEDS_A_PLACE, reason="invalid_paradata_job")
+    job_out = job_with_action(job, action) if job is not None else None
 
     # The limits echo (atrium-project#53). The response is XML, so the notes travel as an
     # ASCII header — `key=effect:count; …`, present only when a limit applied (header values
@@ -1032,6 +1076,8 @@ async def translate_document(
             "limits_applied": limit_notes.as_list(),
             "paradata": action,
         }
+        if job_out is not None:
+            payload["paradata_job"] = job_out
         if json_bytes:
             payload["document_json"] = json.loads(json_bytes)
         if record_schema_error:
@@ -1075,6 +1121,11 @@ async def translate_document(
             yield b"Content-Type: application/ld+json\r\n"
             yield b'Content-Disposition: attachment; filename="paradata.json"\r\n\r\n'
             yield action_bytes + b"\r\n"
+            if job_out is not None:
+                yield f"--{boundary}\r\n".encode()
+                yield b"Content-Type: application/ld+json\r\n"
+                yield f'Content-Disposition: attachment; filename="{JOB_MEMBER}"\r\n\r\n'.encode()
+                yield atrium_rocrate.to_json(job_out).encode("utf-8") + b"\r\n"
             yield f"--{boundary}--\r\n".encode()
 
         return StreamingResponse(generate_multipart(), headers=headers)
