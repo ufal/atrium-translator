@@ -7,8 +7,7 @@
 > released · **v2.0.0-beta** (2026-11-28, `a2559aa`: atrium-project#84's decisions 1 and 2; immutable, with
 > `images.json`); then **v2.0.1-beta** (12-02) and **v2.0.2-beta** (12-04). `test` = `master` = `9e2de84`: the research
 > split (#76), unreleased until 2.1.0-beta; `research` holds the experiments and takes the files `test` updated by name at
-> each tag release. Hub workflows pinned to `0ba471d` (`v1`). Latest entry: 2026-12-06 (before 2.1.0-beta: the moved
-> parts named with links; not pushed). Twelve-factor detail lives in the hub:
+> each tag release. Hub workflows pinned to `0ba471d` (`v1`). Latest entry: 2026-12-09 (atrium-project#84 Q23: the job crate through `/translate`, the files as parameters; not pushed). Twelve-factor detail lives in the hub:
 > `ufal/atrium-project/agent_dev_logs/{digests,plans}/53.*`._
 > _Per-issue detail: `digests/{46,61}.digest.md` · `plans/{46,61}.plan.md` · `issues/` exports (source of truth; none while no issue is open). Cross-repo/hub
 > history lives in `ufal/atrium-project/agent_dev_logs/DEVLOG.md` (deduplicated out of this file)._
@@ -1351,3 +1350,27 @@ Documentation only; no code, test or configuration change.
 * **The sync at each tag:** the pull request carries this repository's script, rehearsed with this branch standing in
   for `v2.1.0-beta`.
 * **Not pushed.**
+
+## 2026-12-09 — atrium-project#84 Q23: the job crate through `/translate`; the files as parameters
+* **Asked (the user, 12-08/09):** every service operation that returns paradata takes and returns the hub's job
+  crate (one block per service, merged into `paradata/<distribution>`).
+* **Done (not pushed):**
+  * The shared modules are re-vendored from the hub's #84 Q23 commit.
+  * `/translate` takes `paradata_job` (form part, checked before any translation) and returns it with the call's
+    run in the translator's block: `paradata_job` with `response_format=json`, or the part `paradata-job.json` of
+    `multipart/mixed`.
+    * A bare XML answer cannot carry it, so that request is refused (422 `invalid_paradata_job`).
+    * A part that is not a job crate also gets 422; a re-run under `ATRIUM_PARADATA_JOB_ON_RERUN=fail` gets 409,
+      which `/translate` declares (the hub's follow-up rule).
+    * `service/openapi.json` is re-exported.
+  * **The vocabulary, a local XSD and the field list are parameters**, not `object`: `vocabulary`, `xsd` and
+    `xpaths_file`, each `{name, sha512}` (`main.run_file_parameters`, which replaces `run_input_files`). They shaped
+    the translation but are no distribution, so `paradata/metadata-en` reads `metadata` alone and keeps them visible.
+  * `.env.example` documents `ATRIUM_PARADATA_JOB` and `ATRIUM_PARADATA_JOB_ON_RERUN`.
+  * Docs: `service/README.md` (the field, the part, the errors, the setting), `docs/reference/paradata.md`,
+    `data_samples/README.md` and the CONTRIBUTING `v2.1.0-beta` row. The data samples keep their paradata as
+    written.
+* **Tests:** three job-crate tests in `tests/test_api.py` (JSON, multipart, refusals). The parity test checks the
+  files as parameters on both sides. The fast lane gives 1038 passed, 3 skipped, run in a Python 3.11 venv
+  (fasttext-wheel needs numpy below 2).
+* **Not pushed;** the pins move after the hub merges.

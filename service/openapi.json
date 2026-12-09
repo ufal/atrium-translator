@@ -121,7 +121,7 @@
         },
         "responses": {
           "200": {
-            "description": "The translated XML (`application/xml`, as an attachment). With a record sent, `multipart/mixed`: the XML, the record (`application/json`), `limits_applied.json` and `paradata.json` (the call's Process Run Crate `CreateAction`, `application/ld+json`). With `response_format=json`, one `TranslateResponse`.",
+            "description": "The translated XML (`application/xml`, as an attachment). With a record sent, `multipart/mixed`: the XML, the record (`application/json`), `limits_applied.json` and `paradata.json` (the call's Process Run Crate `CreateAction`, `application/ld+json`), and `paradata-job.json` when a `paradata_job` was sent. With `response_format=json`, one `TranslateResponse`.",
             "headers": {
               "X-Atrium-Limits-Applied": {
                 "description": "`key=effect:count; …` for each limit that applied; absent when none did.",
@@ -160,6 +160,16 @@
           },
           "500": {
             "description": "Processing failed. Report it; do not retry blindly.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The resource is not in a state that allows this request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1147,6 +1157,12 @@
             ],
             "title": "Response Format",
             "description": "`xml` (the default): the translated XML, or multipart/mixed when a record was sent or `include_record` or `include_log` is true. `json`: one `TranslateResponse` object with the XML as text, the record as `document_json` and the log as `log_csv`. Also read from the query."
+          },
+          "paradata_job": {
+            "type": "string",
+            "contentMediaType": "application/json",
+            "title": "Paradata Job",
+            "description": "Optional: the document's job crate (`atrium_rocrate.job_crate`, RO-Crate 1.2 JSON), as the previous step returned it. The response returns it as `paradata_job` with this call's run added to this service's own block; every other block is left as it was. A re-run of the same step on the same inputs replaces the earlier run, keeps it, or is refused with 409 (`ATRIUM_PARADATA_JOB_ON_RERUN`: replace, keep, fail). A job crate that is not one is refused with 422 `invalid_paradata_job`. Returned as `paradata_job` with `response_format=json`, or as the part `paradata-job.json` of the multipart/mixed answer; a bare XML answer cannot carry it (422)."
           }
         },
         "type": "object",
@@ -1491,6 +1507,31 @@
         "title": "HealthBody",
         "description": "`GET /health`: liveness, and with `?deep=true` a check of the backends."
       },
+      "JobCrate": {
+        "properties": {
+          "@context": {
+            "title": "@Context",
+            "description": "The JSON-LD context: RO-Crate 1.2, plus the terms ATRIUM adds."
+          },
+          "@graph": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "@Graph",
+            "description": "The flat graph: the metadata descriptor, the root (the document), and each run's entities."
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "@context",
+          "@graph"
+        ],
+        "title": "JobCrate",
+        "description": "The document's job crate (atrium-project#84 Q23): every step's run, one block per service.\n\nAn RO-Crate 1.2 / Process Run Crate 0.5 metadata file whose root is the document. Each run is a\n`CreateAction` built from its paradata record (`paradataRecord`), and only its own service adds to\nits block; the rest of the file is derived from the blocks. Returned as `paradata_job` when the\nrequest carried one, with this call's run added; pass it to the next step as it is.\n`atrium_rocrate.merge_job()` makes the paradata AMČR stores per distribution from it."
+      },
       "LimitMeta": {
         "properties": {
           "env": {
@@ -1810,7 +1851,18 @@
                 "type": "null"
               }
             ],
-            "description": "The call's paradata: its Process Run Crate `CreateAction` (paradata 3.0, atrium-project#84). For a metadata record, `object` is `metadata` and `result` is `metadata-en`, each by SHA-512; the field list and the language pair are parameters."
+            "description": "The call's paradata: its Process Run Crate `CreateAction` (paradata 3.0, atrium-project#84). For a metadata record, `object` is `metadata` and `result` is `metadata-en`, each by SHA-512; the field list, the language pair, and the vocabulary and XSD (by file name and SHA-512) are parameters."
+          },
+          "paradata_job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobCrate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only when the request sent `paradata_job`: the document's job crate with this call's run added to the translator's block; every other block is as it was sent (atrium-project#84). Pass it on."
           }
         },
         "additionalProperties": true,
@@ -2125,6 +2177,13 @@
     "source_digest_mismatch": {
       "description": "The record sent with the request names the original by its `source.sha512`, and the uploaded file is not that file (HTTP 422): the record would describe one file under another file's identity. Send the original the seed was made for, or a seed made for this file; do not retry unchanged.",
       "statuses": [
+        422
+      ]
+    },
+    "invalid_paradata_job": {
+      "description": "The job crate sent as `paradata_job` cannot take this call's run (atrium-project#84 Q23). HTTP 422 when it is not a job crate: not UTF-8 JSON, not an RO-Crate, or a file that is not the rendering of its blocks (an entity was edited outside its service's block), or the request asked for an answer that cannot carry it (bare XML); `errors` lists what is wrong. HTTP 409 when the service's block already holds a run of the same step on the same inputs and the deployment's re-run policy (`ATRIUM_PARADATA_JOB_ON_RERUN`) is `fail`. Send the job crate as the last step returned it; do not retry unchanged.",
+      "statuses": [
+        409,
         422
       ]
     },

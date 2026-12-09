@@ -555,3 +555,56 @@ def test_info_reports_the_vocabulary_in_use():
         assert client.get("/info").json()["vocabulary"] == vocabulary
     with patch("service.api.models", {}):
         assert client.get("/info").json()["vocabulary"] is None
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# The document's job crate (atrium-project#84 Q23)
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+def _job_with_an_earlier_step():
+    """A job crate already holding ocr-postprocess's run, as the record builder would return it."""
+    import atrium_rocrate as rc
+
+    return rc.put_block(rc.job_crate("C-000000102A"), "ocr-postprocess", [rc._sample_paradata()[0]])
+
+
+def _translate_with_job(job_bytes, response_format=None, seed=_AMCR_SEED):
+    files = {
+        "file": ("scan.xml", _RECORD_XML, "application/xml"),
+        "paradata_job": ("C-000000102A.job.json", job_bytes, "application/json"),
+    }
+    if seed is not None:
+        files["document_json"] = ("seed.document.json", json.dumps(seed).encode(), "application/json")
+    data = {**_FORM, **({"response_format": response_format} if response_format else {})}
+    with patch("service.api.models", _fake_models()):
+        return client.post("/translate?source_lang=cs&target_lang=en", files=files, data=data)
+
+
+def test_a_json_answer_returns_the_job_crate_with_the_run_in_the_translators_block():
+    import atrium_rocrate as rc
+
+    job = _job_with_an_earlier_step()
+    body = _translate_with_job(rc.to_json(job).encode(), "json").json()
+    assert sorted(rc.blocks_of(body["paradata_job"])) == ["ocr-postprocess", "translator"]
+    assert rc.check_update(job, body["paradata_job"], "translator") == []
+    (run,) = rc.blocks_of(body["paradata_job"])["translator"]
+    assert run["run_uuid"] == body["paradata"]["@id"]
+
+
+def test_the_multipart_answer_carries_the_job_crate_as_its_last_part():
+    import atrium_rocrate as rc
+
+    job = _job_with_an_earlier_step()
+    parts = _parts(_translate_with_job(rc.to_json(job).encode()))
+    assert list(parts)[-2:] == ["paradata.json", "paradata-job.json"]
+    assert rc.check_update(job, json.loads(parts["paradata-job.json"]), "translator") == []
+
+
+def test_a_bare_xml_answer_cannot_carry_the_job_crate_and_a_bad_one_is_refused():
+    import atrium_rocrate as rc
+
+    response = _translate_with_job(rc.to_json(_job_with_an_earlier_step()).encode(), seed=None)
+    assert response.status_code == 422 and response.json()["reason"] == "invalid_paradata_job"
+    response = _translate_with_job(b"{not json", "json")
+    assert response.status_code == 422 and response.json()["reason"] == "invalid_paradata_job"
