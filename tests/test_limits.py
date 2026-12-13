@@ -18,6 +18,7 @@ from lxml import etree
 
 from atrium_limits import ContentLimitError, LimitNotes
 from processors.chunking import chunk_for_translation
+from processors.ct2_translator import CT2Translator
 from processors.limit_notes import collecting, note
 from processors.llm_translator import LLMTranslator
 from processors.translator import DegenerateTranslationError
@@ -272,6 +273,53 @@ def test_an_llm_glossary_over_the_cap_is_recorded(monkeypatch):
         lines = backend._glossary_lines("hrad most kostel")
     assert len(lines) == 2
     assert notes.as_list()[0]["limit"] == "llm_max_glossary_terms"
+
+
+class _Sp:
+    def encode(self, text, out_type=str):
+        return text.split()
+
+    def decode(self, tokens):
+        return " ".join(tokens)
+
+
+class _Hyp:
+    def __init__(self, tokens):
+        self.hypotheses = [tokens]
+
+
+class _Engine:
+    def __init__(self):
+        self.calls = []
+
+    def translate_batch(self, batch, **kwargs):
+        self.calls.append((len(batch[0]), kwargs))
+        return [_Hyp(list(batch[0]))]
+
+
+def _ct2():
+    backend = CT2Translator(model_dir="/tmp/fake", family="opus")
+    backend._sp, backend._engine = _Sp(), _Engine()
+    backend._guard = lambda source, translated: None
+    return backend
+
+
+def test_ct2_input_over_the_limit_is_re_split_not_truncated(monkeypatch):
+    monkeypatch.setenv("CT2_MAX_INPUT_TOKENS", "16")
+    backend = _ct2()
+    text = " ".join(f"slovo{i}" for i in range(40))
+    with collecting() as notes:
+        out = backend._translate_nmt(text, "cs", "en")
+    assert out.split() == text.split(), "every word was translated; none was dropped"
+    assert all(n <= 16 for n, _ in backend._engine.calls)
+    assert all(kw["max_input_length"] == 16 for _, kw in backend._engine.calls)
+    assert notes.as_list()[0]["limit"] == "ct2_max_input_tokens"
+
+
+def test_ct2_output_at_the_decoding_cap_is_not_used(monkeypatch):
+    monkeypatch.setenv("CT2_MAX_DECODING_TOKENS", "3")
+    with pytest.raises(DegenerateTranslationError, match="CT2_MAX_DECODING_TOKENS=3"):
+        _ct2()._translate_nmt("jedna dva tri ctyri", "cs", "en")
 
 
 # ── the service ──────────────────────────────────────────────────────────────────────────

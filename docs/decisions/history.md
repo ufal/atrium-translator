@@ -191,14 +191,14 @@ config`. It also brought Docker, the API, the environment and deployment into th
 
 ## Branches
 
-| Branch        | What it is                                                                                                                         |
-|---------------|------------------------------------------------------------------------------------------------------------------------------------|
-| `master`      | the default branch and the released code; merged by maintainers only                                                               |
-| `test`        | the integration branch that changes are staged on; every pull request targets it                                                   |
-| `research`    | `test` plus the experimental parts: the ALTO input option, the `ct2` backend, the bake-off (since 2.1.0-beta); never released      |
-| `main`        | the repository's initial commit, not the default branch and not used for development                                               |
-| `agent-skill` | a reduced repackaging for coding agents, with a `SKILL.md`, a stdlib-only client and a web frontend that exists on no other branch |
-| `gh-pages`    | the landing card at [ufal.github.io/atrium-translator](https://ufal.github.io/atrium-translator/)                                  |
+| Branch        | What it is                                                                                                                                |
+|---------------|-------------------------------------------------------------------------------------------------------------------------------------------|
+| `master`      | the default branch and the released code; merged by maintainers only                                                                      |
+| `test`        | the integration branch that changes are staged on; every pull request targets it                                                          |
+| `research`    | `test` plus the experimental parts: the ALTO input option and the bake-off (since 2.1.0-beta; `ct2` back on `test` 12-13); never released |
+| `main`        | the repository's initial commit, not the default branch and not used for development                                                      |
+| `agent-skill` | a reduced repackaging for coding agents, with a `SKILL.md`, a stdlib-only client and a web frontend that exists on no other branch        |
+| `gh-pages`    | the landing card at [ufal.github.io/atrium-translator](https://ufal.github.io/atrium-translator/)                                         |
 
 ## Sources
 

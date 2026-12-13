@@ -18,7 +18,9 @@ data_samples/
 ```
 
 On the [`research` branch](https://github.com/ufal/atrium-translator/tree/research/data_samples) since 2.1.0-beta: `my_documents/sample.alto.xml` with its ALTO
-translation (`in-place_translated_files/alto/`) and the `ct2` run of the three records (`ct2_translated_files/`).
+translation (`in-place_translated_files/alto/`) and an older `ct2` run of the three records (`ct2_translated_files/`, EuroLLM,
+with paradata in the format before 2.1.0-beta). The `ct2` backend itself is on `test`; a new sample needs a converted
+model ([translation-backends.md](../docs/translation-backends.md#a-model-run-locally-ct2)).
 
 | Folder                           | Backend                                  | `--source_lang` | `--xsd`  | Result                                 |
 |----------------------------------|------------------------------------------|-----------------|----------|----------------------------------------|

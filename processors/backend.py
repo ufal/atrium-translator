@@ -21,14 +21,17 @@ A ``get_backend`` factory returns the configured implementation.  The default
 backend is ``"lindat"`` (the existing ``LindatTranslator``), which structurally
 satisfies the Protocol without any behavioural changes to
 ``processors/translator.py``.  ``"openai_compatible"`` selects the OpenAI-compatible
-LLM API adapter (``processors/llm_translator.py``).
+LLM API adapter (``processors/llm_translator.py``), and ``"ct2"`` a CTranslate2 model run
+locally (``processors/ct2_translator.py``).  Registering ``ct2`` costs nothing at import
+time: that module defers ``ctranslate2`` / ``sentencepiece`` / ``transformers`` to the first
+``warm`` or ``translate`` call, so ``get_backend`` works without them installed.
 
 Beyond the Protocol, ``main.process_single_file`` relies on a small
 compatibility surface every backend must expose: ``vocabulary`` (dict),
 ``reset_protected_count()`` and the ``protected_count`` property, and
 (optionally) ``license_components(vocab_loaded)`` so paradata records the
-components the backend actually exercised.  Both registered backends provide
-all of these.
+components the backend actually exercised.  All three registered backends
+provide all of these.
 
 See ``docs/translation-backends.md`` for the full evaluation of candidate
 backends and integration guidance.
@@ -74,11 +77,17 @@ _REGISTRY: dict[str, type] = {}
 def _ensure_registry() -> None:
     if _REGISTRY:
         return
+    from .ct2_translator import CT2Translator
     from .llm_translator import LLMTranslator
     from .translator import LindatTranslator
 
     _REGISTRY["lindat"] = LindatTranslator
     _REGISTRY["openai_compatible"] = LLMTranslator
+    # The CTranslate2 backend that runs a model locally (issue #4 Phase 3; back on `test` for
+    # 2.1.0-beta, atrium-project#77). Importing its module is light -- ctranslate2 /
+    # sentencepiece load lazily on first use, which raises TranslationError with an install hint
+    # when they are absent -- so registering it keeps this module free of heavy dependencies.
+    _REGISTRY["ct2"] = CT2Translator
 
 
 def get_backend(name: str | None = None, **kwargs) -> TranslationBackend:

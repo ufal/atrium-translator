@@ -475,6 +475,12 @@ async def lifespan(app: FastAPI):
     if vocab_path is not None:
         logger.info("Applying the vocabulary %s (%d terms)", vocab_path, models["vocabulary_info"]["terms"])
     models["translator"] = get_backend(backend, vocab_path=str(vocab_path) if vocab_path else None)
+    # A backend with a model to load (ct2) loads it now: a configuration error stops the
+    # service here instead of failing the first request, and /ready below means "loaded".
+    warm = getattr(models["translator"], "warm", None)
+    if callable(warm):
+        logger.info("Loading the %s model", getattr(models["translator"], "name", backend))
+        warm()
     models["identifier"] = LanguageIdentifier()
     # The schema metadata translations are validated against: compiled once, as the CLI's --xsd is.
     models["xsd_schema"], models["xsd_info"] = _resolve_xsd(XSD_PATH)

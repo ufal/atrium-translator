@@ -195,12 +195,25 @@ class TestCLIParadata:
     def test_non_lindat_backends_claim_no_lindat_endpoint(self):
         """The guard service/api.py has had since M1, applied to the CLI path.
 
-        An LLM run never touches this host, so naming it is a false
+        An LLM or CT2 run never touches this host, so naming it is a false
         provenance claim — and omitting the field beats stating a wrong one.
         """
         import main
 
         cfg = main._build_paradata_config(_cli_args("openai_compatible"), configparser.ConfigParser())
+        assert "translation_api" not in cfg
+
+    def test_a_ct2_run_names_its_model(self, monkeypatch):
+        import main
+
+        monkeypatch.setenv("CT2_MODEL_DIR", "/lnet/models/ct2/eurollm-1.7b-int8")
+        monkeypatch.setenv("CT2_MODEL_FAMILY", "eurollm")
+        monkeypatch.setenv("CT2_COMPUTE_TYPE", "int8")
+        cfg = main._build_paradata_config(_cli_args("ct2"), configparser.ConfigParser())
+        assert cfg["ct2_model"] == "eurollm-1.7b-int8"
+        assert cfg["ct2_model_family"] == "eurollm"
+        assert cfg["ct2_compute_type"] == "int8"
+        assert cfg["ct2_device"] == "cpu"
         assert "translation_api" not in cfg
 
 
@@ -276,6 +289,15 @@ class TestServiceParadata:
         captured = self._post_and_capture(monkeypatch, "openai_compatible", None)
         assert "translation_api" not in captured
 
+    def test_a_ct2_backend_names_its_model(self, monkeypatch):
+        from processors.ct2_translator import CT2Translator
+
+        translator = CT2Translator(model_dir="/models/ct2/eurollm-1.7b-int8", family="eurollm", compute_type="int8")
+        captured = self._post_and_capture(monkeypatch, "ct2", None, translator=translator)
+        assert captured["ct2_model"] == "eurollm-1.7b-int8"
+        assert captured["ct2_model_family"] == "eurollm"
+        assert captured["ct2_compute_type"] == "int8"
+
     def test_a_backend_double_without_describe_records_nothing_extra(self, monkeypatch):
-        captured = self._post_and_capture(monkeypatch, "openai_compatible", None)
-        assert not any(key.startswith("llm_") for key in captured)
+        captured = self._post_and_capture(monkeypatch, "ct2", None)
+        assert not any(key.startswith("ct2_") for key in captured)

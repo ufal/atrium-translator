@@ -44,6 +44,10 @@ vocabulary = data_samples/vocabulary.csv
 #                         with the LLM_* environment variables (LLM_BASE_URL,
 #                         LLM_MODEL, LLM_API_KEY, optional LLM_PROVIDER /
 #                         LLM_LANGUAGES). See docs/translation-backends.md.
+#   ct2                -> a CTranslate2 model run locally (EuroLLM / MADLAD-400 /
+#                         NLLB-200 / Opus-MT). Needs requirements-ct2.txt (or the
+#                         `ct2` image, built locally) and the CT2_* environment
+#                         variables (CT2_MODEL_DIR at least).
 # --backend on the CLI overrides this key; the TRANSLATION_BACKEND env var applies
 # only when this key is absent.
 translation_backend = lindat

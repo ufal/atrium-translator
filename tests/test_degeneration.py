@@ -23,6 +23,7 @@ What is asserted here, layer by layer:
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
 import logging
@@ -33,6 +34,7 @@ import pytest
 from lxml import etree
 
 import processors.translator as translator_module
+from processors.ct2_translator import CT2Translator
 from processors.llm_translator import LLMTranslator
 from processors.quality import degeneration_reason, mixed_script_word
 from processors.translator import DegenerateTranslationError, LindatTranslator, TranslationError
@@ -41,6 +43,7 @@ from utils import (
     STATUS_OK,
     STATUS_RERUN,
     STATUS_UNTRANSLATED,
+    _retrying,
     process_metadata_xml,
 )
 
@@ -174,7 +177,7 @@ def test_the_rows_of_the_sample_logs_pass():
     assert flagged == [], flagged
 
 
-# The row as the self-hosted EuroLLM run logged it (a sample log, removed with the AMČR records in atrium-project#16).
+# The row as the EuroLLM run logged it (a ct2 sample log, removed with the AMČR records in atrium-project#16).
 def test_the_logged_ostrov_row_is_flagged():
     source = "Davle - kultovní areál 1 - klášter sv. Jana Křtitele na Ostrově"
     translated = "Davle - ritual site 1 - St. John's Convent on Ostr\u016f\u0432 (Island)"
@@ -243,18 +246,18 @@ def test_fuzzy_sentinel_match_does_not_span_lines():
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# The LLM backend's guard
+# LLM / CT2 guards
 # ──────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("guard", [LLMTranslator._guard_output])
+@pytest.mark.parametrize("guard", [LLMTranslator._guard_output, CT2Translator._guard])
 def test_backend_guards_reject_a_loop_the_ratio_cannot_see(guard):
     # 29 chars for a 37-char source: well inside the length ratio, still a loop.
     with pytest.raises(DegenerateTranslationError, match="repetition loop"):
         guard("Záchranný archeologický výzkum v obci", "rules rules rules rules rules")
 
 
-@pytest.mark.parametrize("guard", [LLMTranslator._guard_output])
+@pytest.mark.parametrize("guard", [LLMTranslator._guard_output, CT2Translator._guard])
 def test_backend_guards_reject_a_word_that_mixes_latin_and_cyrillic(guard):
     # Well inside the length ratio, no repetition: one wrong token ("в" is Cyrillic).
     source = "Ostrov u Znojma byl osídlen v době bronzové"
@@ -263,7 +266,7 @@ def test_backend_guards_reject_a_word_that_mixes_latin_and_cyrillic(guard):
     guard(source, "The island near Znojmo was settled in the Bronze Age")
 
 
-@pytest.mark.parametrize("guard", [LLMTranslator._guard_output])
+@pytest.mark.parametrize("guard", [LLMTranslator._guard_output, CT2Translator._guard])
 def test_backend_guards_raise_the_per_segment_error_for_ratio_failures(guard):
     with pytest.raises(DegenerateTranslationError, match="length ratio"):
         guard("Stručný popis nálezu.", "word " * 200)
@@ -382,6 +385,88 @@ def test_metadata_append_adds_no_sibling_for_an_untranslated_field(tmp_path):
     root, _ = _run_meta(tmp_path, backend, output_mode=OUTPUT_MODE_APPEND)
     assert _texts(root, "nazev") == ["Davle - kultovní areál 1"], "no English sibling carrying garbage"
     assert len(_texts(root, "popis")) == 2
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# A deterministic backend: the re-run has to decode differently
+# ──────────────────────────────────────────────────────────────────────────────
+#
+# `_FlakyBackend` models LINDAT: nondeterministic, cured by asking again later. A self-hosted
+# greedy decode is the opposite — the same request always gets the same reply — so asking again
+# cures nothing (translator#4, 2026-09-28). The CT2 backend therefore offers `retrying(round)`,
+# which `utils` enters for the end-of-document re-run only.
+
+
+class _DeterministicBackend(_Backend):
+    """Loops on every request made outside ``retrying()``, however often it is repeated.
+
+    Inside ``retrying(n)`` it answers from round ``cure_round`` on, like a wider search that
+    finds the sentence the greedy one lost.
+    """
+
+    def __init__(self, cure_round=1, only=None):
+        super().__init__()
+        self.cure_round = cure_round
+        self.only = only
+        self.round = 0
+        self.rounds_entered: list[int] = []
+
+    @contextlib.contextmanager
+    def retrying(self, attempt):
+        self.rounds_entered.append(attempt)
+        self.round = attempt
+        try:
+            yield
+        finally:
+            self.round = 0
+
+    def translate(self, text, src_lang, tgt_lang="en"):
+        self.calls.append(text)
+        eligible = self.only is None or self.only(text)
+        if eligible and self.round < self.cure_round:
+            return "\n".join(LOOP for _ in text.split("\n"))
+        return self.good(text)
+
+
+class _CannotVary(_DeterministicBackend):
+    """The same backend without the hook: what LINDAT, the LLM API and a test double are."""
+
+    retrying = None
+
+
+def test_a_backend_without_the_hook_is_called_as_before():
+    assert isinstance(_retrying(_CannotVary(), 1), contextlib.nullcontext)
+    assert isinstance(_retrying(MagicMock(), 1), contextlib.nullcontext), "a mock does not answer for it"
+    backend = _DeterministicBackend()
+    assert isinstance(_retrying(backend, 0), contextlib.nullcontext), "a first request is never varied"
+    with _retrying(backend, 2):
+        assert backend.round == 2
+    assert backend.rounds_entered == [2] and backend.round == 0
+
+
+def test_metadata_rerun_enters_the_backends_retry_context_per_round(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRANSLATION_RERUN_ROUNDS", "2")
+    backend = _DeterministicBackend(cure_round=2)
+    root, rows = _run_meta(tmp_path, backend)
+    # Two fields, both flagged by the first pass; neither is cured in round 1, both in round 2.
+    assert backend.rounds_entered == [1, 1, 2, 2]
+    assert _texts(root, "nazev") == ["EN:Davle - kultovní areál 1"]
+    assert [r[5] for r in rows] == [STATUS_RERUN, STATUS_RERUN]
+
+
+def test_metadata_rerun_without_enough_rounds_keeps_the_source(tmp_path):
+    # One round (the default) against a backend that is only cured in round 2.
+    backend = _DeterministicBackend(cure_round=2)
+    root, rows = _run_meta(tmp_path, backend)
+    assert backend.rounds_entered == [1, 1]
+    assert _texts(root, "nazev") == ["Davle - kultovní areál 1"]
+    assert [r[5] for r in rows] == [STATUS_UNTRANSLATED, STATUS_UNTRANSLATED]
+
+
+def test_a_repeated_identical_request_recovers_nothing_without_the_hook(tmp_path):
+    """The failure the hook exists for: same request, same reply, so the re-run is wasted."""
+    _, rows = _run_meta(tmp_path, _CannotVary())
+    assert [r[5] for r in rows] == [STATUS_UNTRANSLATED, STATUS_UNTRANSLATED]
 
 
 # ──────────────────────────────────────────────────────────────────────────────

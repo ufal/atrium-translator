@@ -89,7 +89,7 @@ def build_run_config(
     (`run_file_parameters`, atrium-project#84 Q23). An XSD given as a URL is a setting (``xsd_url``).
 
     *translator* is the live backend when there is one: its ``base_url`` (LINDAT) or
-    ``describe()`` (LLM) names what the run actually called. Without it the backend's
+    ``describe()`` (CT2, LLM) names what the run actually called. Without it the backend's
     settings are resolved the way the backend resolves them.
     """
     backend_name = str(backend_name or "lindat")
@@ -121,7 +121,11 @@ def build_run_config(
         cfg["translation_api"] = url.rstrip("/") + "/"
     else:
         describe = getattr(translator, "describe", None) if translator is not None else None
-        if not callable(describe) and backend_name == "openai_compatible":
+        if not callable(describe) and backend_name == "ct2":
+            from processors.ct2_translator import CT2Translator
+
+            describe = CT2Translator().describe
+        elif not callable(describe) and backend_name == "openai_compatible":
             from processors.llm_translator import LLMTranslator
 
             describe = LLMTranslator().describe
@@ -488,10 +492,12 @@ def parse_arguments():
         "--backend",
         type=str,
         default=None,
-        help="Translation backend to use: 'lindat' (default, LINDAT CUBBITT) or "
+        help="Translation backend to use: 'lindat' (default, LINDAT CUBBITT), "
         "'openai_compatible' (an OpenAI-compatible LLM API, configured via the LLM_* "
-        "env vars). Default: config 'translation_backend', then env "
-        "TRANSLATION_BACKEND, then 'lindat'. See docs/translation-backends.md.",
+        "env vars) or 'ct2' (a CTranslate2 model run locally, needs "
+        "requirements-ct2.txt and the CT2_* env vars). Default: config "
+        "'translation_backend', then env TRANSLATION_BACKEND, then 'lindat'. "
+        "See docs/translation-backends.md.",
     )
 
     args = parser.parse_args()
@@ -995,6 +1001,16 @@ def main() -> int:
                 f"Change {pair_hint}, or choose another --backend."
             )
             return _refused(_logger)
+        # A backend with a model (ct2) loads it and runs one short generation now, as the
+        # service does at startup: a model that cannot run stops the run here, with the fix,
+        # instead of failing every segment of every file (translator#4).
+        warm = getattr(translator, "warm", None)
+        if callable(warm):
+            try:
+                warm()
+            except TranslationError as exc:
+                print(f"[ERROR] The {args.backend or 'lindat'} backend cannot start: {exc}")
+                return _refused(_logger)
         # The backend's settings and the languages it can translate into the target, now that it
         # is up: the run's paradata named them only as "backend-supported" (build_run_config), the
         # service's read them off its warm backend. Rebuilt the same way, so both record the same.

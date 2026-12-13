@@ -1374,3 +1374,24 @@ Documentation only; no code, test or configuration change.
   files as parameters on both sides. The fast lane gives 1038 passed, 3 skipped, run in a Python 3.11 venv
   (fasttext-wheel needs numpy below 2).
 * **Not pushed;** the pins move after the hub merges.
+
+## 2026-12-13 — atrium-project#77: the `ct2` backend back on `test`
+
+* **Asked:** motyc, reviewing the 2.1.0-beta exclusions on atrium-project#77, whether the pilot can still translate
+  metadata without `ct2`; K4TEL: the local option comes back to the default branch.
+* **Restored from `research`:** `processors/ct2_translator.py`, `requirements-ct2.txt`, `test_ct2_translator.py`,
+  `test_ct2_backend.py`; the ct2 hunks of `9e2de84` only (no ALTO): the registry entry, `utils._retrying` and the
+  re-run round, `warm()` in `main.py` and the service's lifespan, the `CT2_*` limits, settings, guards and licence
+  components, the closure entry, and the ct2 tests in seven suites.
+* **New:** the `ct2` Dockerfile target (`FROM api`, `CT2_CUDA` build argument) and compose `translator-ct2` (profile
+  `ct2`, `pull_policy: build`, the model mounted read-only); `/models/` ignored.
+* **Found on a real run** (opus-mt-cs-en converted to int8, the three sample records, CPU): replies kept their
+  SentencePiece pieces (`▁Finder's▁report`), decoded with the source-side model. Fixed: the target-side model
+  (`target.spm` beside `CT2_SP_MODEL`, or `CT2_TARGET_SP_MODEL`); the same run then gives clean English, and its
+  paradata name the model by directory, with no path.
+* **Docs:** README, `translation-backends.md` (a new section: install, convert, families, what to expect),
+  `configuration.md`, `how-it-works.md` (three backends), `reference/cli.md`, `reference/licences.md`,
+  `development.md`, `decisions/backend-choice.md` and `history.md`, `service/README.md`, `data_samples/README.md`.
+* **Tests:** 1136 passed, 3 skipped with ctranslate2 installed; without it the real-library test skips, so
+  `docker.yml`'s `max-skips` is 4 (3 after the split, plus that one).
+* **Not pushed.**

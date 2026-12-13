@@ -12,6 +12,7 @@ XSD schema documents (an explicit, trusted ``--xsd`` input) are parsed by
 (fetched through urllib, never by libxml2's own network code).
 """
 
+import contextlib
 import logging
 import os
 import time
@@ -146,7 +147,21 @@ def _rerun_policy() -> tuple[int, float]:
     return rounds, delay_s
 
 
-def _translate_one(translator, text, src_lang, tgt_lang):
+def _retrying(translator, attempt):
+    """A context in which *translator* decodes as end-of-document re-run round *attempt*.
+
+    A backend that offers ``retrying(attempt)`` (CT2: a wider beam) enters it, because a
+    deterministic backend asked the same thing again returns the same reply. Round 0, the
+    first request of a segment, and a backend without the method (LINDAT, the LLM API, test
+    doubles) are left as they are. The method is looked up on the class, so a mock does not
+    answer for it.
+    """
+    if attempt and callable(getattr(type(translator), "retrying", None)):
+        return translator.retrying(attempt)
+    return contextlib.nullcontext()
+
+
+def _translate_one(translator, text, src_lang, tgt_lang, attempt=0):
     """Translate ONE segment. Returns ``(translation, None)`` or ``(None, reason)``.
 
     ``None`` means the backend could not produce a usable translation: it raised
@@ -154,9 +169,13 @@ def _translate_one(translator, text, src_lang, tgt_lang):
     :func:`degeneration_reason` — which also covers backends and test doubles with
     no guard of their own. Any other exception propagates unchanged: a transport
     failure still skips the whole file, exactly as before.
+
+    *attempt* is 0 for a first request and the round number (1, 2, …) of the
+    end-of-document re-run; see :func:`_retrying`.
     """
     try:
-        translated = translator.translate(text, src_lang, tgt_lang)
+        with _retrying(translator, attempt):
+            translated = translator.translate(text, src_lang, tgt_lang)
     except DegenerateTranslationError as exc:
         return None, str(exc)
     if not isinstance(translated, str):
@@ -571,7 +590,8 @@ def _rerun_flagged_metadata(flagged, translator, tgt_lang, output_mode, log_doc_
     """End-of-document re-run of metadata fields flagged as degenerate.
 
     After the whole record has been processed, wait ``TRANSLATION_RERUN_DELAY_S`` and
-    re-request each flagged field on its own, for ``TRANSLATION_RERUN_ROUNDS`` rounds. A
+    re-request each flagged field on its own, for ``TRANSLATION_RERUN_ROUNDS`` rounds (decoded
+    differently in each, where the backend can: :func:`_retrying`). A
     recovered field is written as usual and logged ``rerun``; a field that never
     recovers keeps its source text — replace mode leaves it as it was, append mode
     adds no sibling — and is logged ``untranslated`` with an empty target.
@@ -587,14 +607,14 @@ def _rerun_flagged_metadata(flagged, translator, tgt_lang, output_mode, log_doc_
     )
     appended = 0
     recovered = 0
-    for _round in range(rounds):
+    for attempt in range(1, rounds + 1):
         todo = [item for item in flagged if not item.get("done")]
         if not todo:
             break
         if delay_s > 0:
             time.sleep(delay_s)
         for item in todo:
-            translated, reason = _translate_one(translator, item["text"], item["lang"], tgt_lang)
+            translated, reason = _translate_one(translator, item["text"], item["lang"], tgt_lang, attempt)
             if translated is None:
                 item["reason"] = reason
                 continue

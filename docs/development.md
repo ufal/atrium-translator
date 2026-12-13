@@ -50,12 +50,14 @@ atrium-translator/
 ├── para_licenses.py           # the licences of the components a run used, normalised
 ├── check_version.py           # release gate: tag == CITATION.cff == para_config.txt
 │
-├── tool_limits.py             # this tool's limits (TRANSLATION_CHUNK_CHARS, LINDAT_*, LLM_*)
+├── tool_limits.py             # this tool's limits (TRANSLATION_CHUNK_CHARS, LINDAT_*, LLM_*, CT2_*)
+├── requirements-ct2.txt       # the ct2 backend's libraries (the `ct2` image target, built locally)
 │
 ├── processors/                # (namespace package, no __init__.py)
 │   ├── backend.py             # TranslationBackend protocol + get_backend() registry
 │   ├── translator.py          # LINDAT CUBBITT client + Tag-and-Protect vocabulary
 │   ├── llm_translator.py      # OpenAI-compatible LLM backend (prompt glossary, guards)
+│   ├── ct2_translator.py      # CTranslate2 backend: a model run locally (EuroLLM, MADLAD-400, NLLB-200, Opus-MT)
 │   ├── lemmatizer.py          # UDPipe-based lemmatiser for vocabulary term matching
 │   ├── identifier.py          # FastText language identification (ISO 639-3 → 639-1)
 │   ├── language.py            # source-language policy: detected → label → document → default; pair checks
@@ -89,6 +91,7 @@ atrium-translator/
 | `processors/backend.py`                   | the `TranslationBackend` protocol and the backend registry                                       |
 | `processors/translator.py`                | `LindatTranslator`: CUBBITT over HTTP, with Tag-and-Protect                                      |
 | `processors/llm_translator.py`            | `LLMTranslator`: any OpenAI-compatible chat API, glossary in the prompt                          |
+| `processors/ct2_translator.py`            | `CT2Translator`: a CTranslate2 model in the process; libraries loaded on first use               |
 | `processors/identifier.py`                | FastText language identification                                                                 |
 | `processors/language.py`                  | the ISO 639-3 → 639-1 map, the source-language rules, the language-pair check                    |
 | `processors/quality.py`                   | the degenerate-output check applied to every reply                                               |

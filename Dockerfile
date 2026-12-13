@@ -171,3 +171,33 @@ ENTRYPOINT ["python", "-m", "service.api"]
 CMD []
 HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --retries=3 \
     CMD ["python", "/app/service/healthcheck.py"]
+
+
+# ---------------------------------------------------------------------------
+# Optional `ct2` variant: the service with the CTranslate2 backend, which runs a translation
+# model locally (TRANSLATION_BACKEND=ct2; processors/ct2_translator.py). Built locally only,
+# never published (as keyword-extract's `llm` target): `docker compose --profile ct2 up --build
+# translator-ct2`. It carries the libraries (requirements-ct2.txt), not a model: mount a
+# converted model and point CT2_MODEL_DIR at it. CPU by default; `--build-arg CT2_CUDA=true`
+# adds CUDA 12's cuBLAS, which CTranslate2 4.x needs on a GPU (see requirements-ct2.txt).
+# ---------------------------------------------------------------------------
+FROM api AS ct2
+
+ARG CT2_CUDA=false
+USER root
+COPY requirements-ct2.txt ./
+# Up to three attempts, 20 s apart: a wheel download can stall mid-file (keyword-extract's `llm`
+# build, 2026-11-03).
+RUN for attempt in 1 2 3; do \
+        pip install -r requirements-ct2.txt \
+        && { [ "$CT2_CUDA" != true ] || pip install nvidia-cublas-cu12; } && break; \
+        [ "$attempt" = 3 ] && exit 1; \
+        echo "pip install failed (attempt $attempt of 3); retrying in 20 s"; sleep 20; \
+    done
+# Where nvidia-cublas-cu12 puts libcublas.so.12; an empty folder without CT2_CUDA=true.
+ENV LD_LIBRARY_PATH=/usr/local/lib/python3.11/site-packages/nvidia/cublas/lib \
+    TRANSLATION_BACKEND=ct2
+USER atrium
+# ENTRYPOINT, CMD, HEALTHCHECK and the port are the `api` stage's. The model loads, and one short
+# generation runs, before /ready answers 200: the start period of the health check (180 s) may
+# need raising for a large model on CPU.

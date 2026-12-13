@@ -9,7 +9,7 @@ its [Configuration (environment)](../service/README.md#configuration-environment
 On this page: [Where a setting comes from](#where-a-setting-comes-from) · [config.txt](#configtxt) ·
 [Environment variables](#environment-variables): [backend and endpoints](#the-backend-and-its-endpoints),
 [`openai_compatible`](#openai_compatible-a-language-model-behind-an-openai-compatible-api),
-[language identification](#language-identification),
+[`ct2`](#ct2-a-ctranslate2-model-run-locally), [language identification](#language-identification),
 [the re-run](#the-guards-re-run), [provenance](#provenance)
 
 ## Where a setting comes from
@@ -108,7 +108,7 @@ variables. The rest, shared by the CLI and the service:
 
 | Variable                                    | Default                                                  | Effect                                                                                                                    |
 |---------------------------------------------|----------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------|
-| `TRANSLATION_BACKEND`                       | `lindat`                                                 | `lindat`, or `openai_compatible` (then set the `LLM_*` values)                                                            |
+| `TRANSLATION_BACKEND`                       | `lindat`                                                 | `lindat`, `openai_compatible` (then the `LLM_*` values) or `ct2` (then the `CT2_*` values and `requirements-ct2.txt`)     |
 | `TRANSLATION_URL` (alias `LINDAT_BASE_URL`) | `https://lindat.mff.cuni.cz/services/translation/api/v2` | the translation API of the `lindat` backend; point it at a self-hosted service or a stub                                  |
 | `UDPIPE_URL`                                | `https://lindat.mff.cuni.cz/services/udpipe/api/process` | UDPipe 2, for the vocabulary's lemma matching (`lindat` with a vocabulary); the same name as in atrium-nlp-enrich         |
 | `LINDAT_MIN_INTERVAL_S`                     | `0.0`                                                    | the minimum seconds between requests to LINDAT                                                                            |
@@ -140,6 +140,31 @@ Each remote backend retries a network error, HTTP 429 or 5xx up to its `*_MAX_RE
 
 The bake-off's recommended setup (Qwen3.8-27B in bf16 on a local vLLM) is in
 [the backend decision](decisions/backend-choice.md).
+
+### `ct2`: a CTranslate2 model run locally
+
+Needs `pip install -r requirements-ct2.txt`, or the `ct2` image target, built locally
+(`docker compose --profile ct2 up --build translator-ct2`); the published images do not include it. How to get a
+model: [translation-backends.md](translation-backends.md#a-model-run-locally-ct2).
+
+| Variable              | Default   | Effect                                                                                                                                                 |
+|-----------------------|-----------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `CT2_MODEL_DIR`       | —         | the converted CTranslate2 model; required                                                                                                              |
+| `CT2_MODEL_FAMILY`    | `eurollm` | `eurollm`, `madlad`, `nllb` or `opus`; decides the prompt or tokenisation and the licence component recorded                                           |
+| `CT2_SP_MODEL`        | —         | the SentencePiece model, for `madlad`, `nllb` and `opus`                                                                                               |
+| `CT2_TARGET_SP_MODEL` | —         | `opus`: the target side's SentencePiece model. Unset: `target.spm` beside `CT2_SP_MODEL`                                                               |
+| `CT2_TOKENIZER_DIR`   | —         | `eurollm`: the Hugging Face tokenizer directory. Unset: `CT2_MODEL_DIR` if the converter copied the tokenizer there, else the folder of `CT2_SP_MODEL` |
+| `CT2_DEVICE`          | `cpu`     | `cpu` or `cuda`. On `cuda`, CTranslate2 4.x needs CUDA 12's cuBLAS (12.8 or newer on a Blackwell card)                                                 |
+| `CT2_COMPUTE_TYPE`    | `int8`    | `int8` runs on every device; `float16` and the like need `cuda`. Checked against the device before the model loads; a bad value names the valid ones   |
+| `CT2_LANGUAGES`       | —         | a CSV of the language codes the backend may handle                                                                                                     |
+| `CT2_GUARD_MIN_CHARS` | `16`      | as `LLM_GUARD_MIN_CHARS`                                                                                                                               |
+| `CT2_GUARD_MIN_RATIO` | `0.25`    | as `LLM_GUARD_MIN_RATIO`                                                                                                                               |
+| `CT2_GUARD_MAX_RATIO` | `4.0`     | as `LLM_GUARD_MAX_RATIO`                                                                                                                               |
+
+The model, and EuroLLM's tokenizer, load at start-up, and one short generation follows: a model that cannot run
+stops the service or the CLI there, naming the fix (or `CT2_DEVICE=cpu`). Its three limits (`CT2_MAX_INPUT_TOKENS`,
+`CT2_MAX_DECODING_TOKENS`, `CT2_MAX_GLOSSARY_TERMS`) are in the service's
+[Limits](../service/README.md#limits) table.
 
 ### Language identification
 

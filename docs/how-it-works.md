@@ -2,14 +2,14 @@
 
 For anyone who wants to understand what the translator does to a document, and why its output looks the way it
 does. It answers how the source language is chosen, how replies are checked, how vocabulary terms are kept, and what
-the two backends are. The flags and settings are in
+the three backends are. The flags and settings are in
 [the command-line reference](reference/cli.md) and [configuration.md](configuration.md).
 
 On this page: [Two entry points](#one-core-two-entry-points) · [The processing flow](#the-processing-flow) ·
 [Where the output goes](#where-the-output-goes) · [Source language](#source-language-identification) ·
 [Chunking](#chunking) · [The degenerate-output guard](#the-degenerate-output-guard) ·
 [Translating a record](#translating-a-record) · [Vocabulary protection](#vocabulary-protection) ·
-[The two backends](#the-two-backends) · [Design limits](#design-limits)
+[The three backends](#the-three-backends) · [Design limits](#design-limits)
 
 ## One core, two entry points
 
@@ -105,7 +105,7 @@ loaded ([licences](reference/licences.md)).
 refused, never rerouted: the CLI exits 1 and the service answers 422 with `cause` `unsupported_language_pair`, each
 naming the pairs the backend offers. With `auto`, the default source language is checked the same way. Codes such as
 `CS`, `cs-CZ` or `ces` are read as `cs`. Unchecked, LINDAT translated such a run from Czech into English without a
-word ([The two backends](#the-two-backends)).
+word ([The three backends](#the-three-backends)).
 
 ## Chunking
 
@@ -222,25 +222,30 @@ call is needed. `LLM_GLOSSARY_DESCRIPTION_CHARS` (default 0, none) adds each mat
 `kostel = church (description: …)`, as context for the sense; the prompt says it never belongs in the translation.
 The vocabulary's format: [reference/vocabulary.md](reference/vocabulary.md).
 
-## The two backends
+## The three backends
 
-| Name                   | Class              | Glossary                                         | Configured by                                                                                                                                              |
-|------------------------|--------------------|--------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `lindat` (the default) | `LindatTranslator` | no; Tag-and-Protect instead                      | `TRANSLATION_URL`, defaulting to LINDAT's CUBBITT API. The model list is read **live** from the API's `/models` and composed as `<src>-<tgt>`              |
-| `openai_compatible`    | `LLMTranslator`    | in the prompt, with optional descriptions        | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`, optional `LLM_PROVIDER`, `LLM_LANGUAGES`, `LLM_EXTRA_BODY`. Raw REST, no vendor SDK; no model id is hard-coded |
+| Name                   | Class              | Glossary                                       | Configured by                                                                                                                                              |
+|------------------------|--------------------|------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `lindat` (the default) | `LindatTranslator` | no; Tag-and-Protect instead                    | `TRANSLATION_URL`, defaulting to LINDAT's CUBBITT API. The model list is read **live** from the API's `/models` and composed as `<src>-<tgt>`              |
+| `openai_compatible`    | `LLMTranslator`    | in the prompt, with optional descriptions      | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`, optional `LLM_PROVIDER`, `LLM_LANGUAGES`, `LLM_EXTRA_BODY`. Raw REST, no vendor SDK; no model id is hard-coded |
+| `ct2`                  | `CT2Translator`    | EuroLLM: in the prompt; the NMT families: none | `CT2_MODEL_DIR`, `CT2_MODEL_FAMILY` and the other `CT2_*`; a CTranslate2 model run in the process, CPU or GPU (`requirements-ct2.txt`, the `ct2` image)    |
 
 The selection order is `--backend` → `translation_backend` in config.txt → `TRANSLATION_BACKEND` → `lindat`; an
 unknown name raises, with the list of available ones. Every setting: [configuration.md](configuration.md).
 
 **LINDAT stays the default; the self-hosted alternative is Qwen3.8-27B through `openai_compatible`.** The bake-off
-found it close to LINDAT on every measured check ([the decision](decisions/backend-choice.md)). The self-hosted
-CTranslate2 backend and the bake-off are on the
+found it close to LINDAT on every measured check ([the decision](decisions/backend-choice.md)). **`ct2` runs a model
+inside the translator itself**, with no server to call: for a deployment where neither LINDAT nor an LLM server can
+be reached. It loads at start-up and runs one short generation, so a model that cannot run stops the service or the
+CLI before any record; a degenerate segment's end-of-document re-run is decoded with a wider beam, since the same
+greedy request would get the same reply. How to get a model and what each family is good for:
+[translation-backends.md](translation-backends.md#a-model-run-locally-ct2). The bake-off is on the
 [`research` branch](https://github.com/ufal/atrium-translator/tree/research).
 
 **Which languages.** `lindat` offers the `<src>-<tgt>` pairs the LINDAT API lists, falling back to a built-in list
 of six pairs into English (`cs`, `de`, `fr`, `pl`, `ru`, `uk`) when the API cannot be reached; it is Czech-centric
-and has, for instance, no `cs-it` or `hu-en`. `openai_compatible` offers the languages in `LLM_LANGUAGES`; it lists
-nothing unless that is set, so it refuses nothing.
+and has, for instance, no `cs-it` or `hu-en`. `openai_compatible` and `ct2` offer the languages in `LLM_LANGUAGES` and
+`CT2_LANGUAGES`; each lists nothing unless that is set, so it refuses nothing.
 
 **A pair the backend cannot translate is refused, never rerouted.** LINDAT used to send any pair it has
 no model for to `cs-en` without a word, so `cs→it` wrote English into `_it.xml` and `hu→en` translated Hungarian as

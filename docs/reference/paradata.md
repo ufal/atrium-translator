@@ -64,7 +64,8 @@ the component licences with [para_licenses.py](../../para_licenses.py). Every fi
 `config` holds the run's settings only (`source_lang`, `target_lang`, `formats`, `output_mode`,
 `translation_backend`, `xsd_url`, `xsd_strict`, `chunk_limit`), the
 language-ID model and the translation endpoint
-actually resolved (`lang_id_model`, `translation_api`), the source-language policy (`default_source_lang`,
+actually resolved (`lang_id_model`, `translation_api`; with `ct2` instead `ct2_model`, the model directory's name and
+never its path, `ct2_model_family`, `ct2_device`, `ct2_compute_type`), the source-language policy (`default_source_lang`,
 `fasttext_confidence_threshold`, `lang_id_min_letters`, `lang_id_languages`: the languages the backend translates
 into the target), and the counts of the run:
 `vocabulary_protected_terms` per document and its `_total` with a vocabulary, `lindat_degenerate_replies` per

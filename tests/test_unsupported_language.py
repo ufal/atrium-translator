@@ -146,7 +146,7 @@ def test_an_explicit_source_language_reports_nothing(tmp_path):
 
 
 def test_a_backend_that_translates_latin_reports_nothing(tmp_path):
-    """A backend that lists `la` and `hu` (an LLM, say): then the detection is simply used."""
+    """EuroLLM or MADLAD (`ct2`) list `la` and `hu`: then the detection is simply used."""
     translator = _Lindat()
     translator.supported_models = None
     translator.supported_languages = lambda: ["cs", "de", "la", "hu", "en"]

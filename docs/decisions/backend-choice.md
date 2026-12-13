@@ -45,7 +45,7 @@ LINDAT used to send any pair it has no model for to `cs-en` without a word. So `
 and `hu→en` translated Hungarian as Czech. Decided: an explicit pair is checked before anything is translated, and
 refused (CLI exit 1, HTTP 422 with `cause` `unsupported_language_pair`), naming what the backend offers. In `auto` mode the
 fallback source language is checked the same way. There is no automatic fallback to another backend
-([The two backends](../how-it-works.md#the-two-backends)).
+([The three backends](../how-it-works.md#the-three-backends)).
 
 ## 2026-10-19: LINDAT stays the default
 
@@ -83,3 +83,13 @@ is offered for `metadata-en`; the FP8 model on two 24 GB cards; and LINDAT's wri
 The main line carries the production tool only (motyc on atrium-keyword-extract#2). With no deployment using it, the
 `ct2` backend, the bake-off harness, the language-ID report and the evaluation pages moved to the `research` branch
 in 2.1.0-beta. `lindat` and `openai_compatible` stay; the decisions above are unchanged.
+
+## 2026-12-13: `ct2` back in the tool, as the local option
+
+Reviewing the 2.1.0-beta exclusions, motyc asked whether the pilot can still translate metadata without the `ct2`
+backend ([atrium-project#77](https://github.com/ufal/atrium-project/issues/77)): LINDAT and `openai_compatible` both
+need a service to call. `ct2` came back to `test` for 2.1.0-beta with its settings, limits and licence components, and a
+`ct2` image target, built locally, never published. A run on a converted Opus-MT checkpoint found its replies decoded
+with the source-side SentencePiece model; they are now decoded with the target one. The decisions above are unchanged:
+`lindat` stays the default, Qwen3.8-27B through `openai_compatible` the recommended alternative, and EuroLLM is not
+recommended. The bake-off stays on the `research` branch.
