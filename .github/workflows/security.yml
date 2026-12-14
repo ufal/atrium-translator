@@ -22,6 +22,6 @@ concurrency:
 
 jobs:
   trivy-scan:
-    uses: ufal/atrium-project/.github/workflows/security.reusable.yml@a27c78fc9f44ee8647cc0e71db557d33b80bba81  # v1
+    uses: ufal/atrium-project/.github/workflows/security.reusable.yml@f5c75be28477b51b761d913fef29812377a8273a  # v1
     with:
       image-ref: ghcr.io/ufal/atrium-translator-api:latest
