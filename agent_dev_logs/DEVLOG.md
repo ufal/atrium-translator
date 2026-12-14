@@ -1395,3 +1395,14 @@ Documentation only; no code, test or configuration change.
 * **Tests:** 1136 passed, 3 skipped with ctranslate2 installed; without it the real-library test skips, so
   `docker.yml`'s `max-skips` is 4 (3 after the split, plus that one).
 * **Not pushed.**
+
+## 2026-12-14 — atrium-project#84: ARÚP's answers of 13 December
+
+* **Answered (motyc, 12-13, [atrium-project#84](https://github.com/ufal/atrium-project/issues/84#issuecomment-7677181580)):**
+  7 (a), the pipeline asks `/translate` for JSON or multipart, which carry the paradata; the bare XML default stays.
+* **Done (not pushed):** `service/README.md` says so; the shared modules re-vendored (the record schema's page and
+  term rules, the reason `invalid_original_name` in the published registry), `service/openapi.json` re-exported;
+  the CONTRIBUTING row. No code change.
+* **Checked:** the fast lane gives 1143 passed, 4 skipped on Python 3.11 (fasttext-wheel has no 3.13 wheel); ruff
+  is clean.
+* **Not pushed;** the pins move after the hub merges.
