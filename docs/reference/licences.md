@@ -78,8 +78,9 @@ A run whose components are all under permissive licences has to be assembled del
 1. **A permissively licensed backend.** The recommended one is Qwen3.8-27B, self-hosted, through
    `--backend openai_compatible` with `LLM_LICENSE_COMPONENT=qwen3_8` (Apache-2.0). A `ct2` model of the EuroLLM or
    MADLAD-400 (Apache-2.0) or Opus-MT (CC BY 4.0) family qualifies too, **not** NLLB-200, whose weights are CC BY-NC
-   4.0. A hosted API through `openai_compatible` stays `llm_api`, an unrecognised licence, until the provider's actual
-   terms are recorded for it in para_config.txt.
+   4.0. A hosted API through
+   `openai_compatible` stays `llm_api`, an unrecognised licence, until the provider's actual terms are recorded for it
+   in para_config.txt.
 2. **An explicit `--source_lang`,** so the CC BY-NC FastText model is never loaded and never listed.
 
 The AMČR and TEATER vocabularies may stay: they are CC0. With `ct2` EuroLLM, a vocabulary and an explicit

@@ -5,8 +5,9 @@
 > immutable, with `images.json`; atrium-project#77); v1.7.3-beta and v1.7.4-beta were tagged, not released.
 > Since: **v1.7.8-beta** (11-06, the Galaxy entry point); v1.7.6-beta and v1.7.7-beta were tagged, not
 > released · **v2.0.0-beta** (2026-11-28, `a2559aa`: atrium-project#84's decisions 1 and 2; immutable, with
-> `images.json`). `test` = `master` = the tag. Hub workflows pinned to `ff0a8ea` (`v1`). Latest entry:
-> 2026-11-28 (later: the command line and the service aligned on paradata 3.0; #68). Twelve-factor detail lives in the hub:
+> `images.json`); then **v2.0.1-beta** (12-02) and **v2.0.2-beta** (12-04). `test` = `master` = `9e2de84`: the research
+> split (#76), unreleased until 2.1.0-beta; `research` holds the experiments and takes the files `test` updated by name at
+> each tag release. Hub workflows pinned to `0ba471d` (`v1`). Latest entry: 2026-12-09 (atrium-project#84 Q23: the job crate through `/translate`, the files as parameters; not pushed). Twelve-factor detail lives in the hub:
 > `ufal/atrium-project/agent_dev_logs/{digests,plans}/53.*`._
 > _Per-issue detail: `digests/{46,61}.digest.md` · `plans/{46,61}.plan.md` · `issues/` exports (source of truth; none while no issue is open). Cross-repo/hub
 > history lives in `ufal/atrium-project/agent_dev_logs/DEVLOG.md` (deduplicated out of this file)._
@@ -1331,3 +1332,126 @@ Documentation only; no code, test or configuration change.
 * **Follow-up:** the `agent-skill` branch's client sends no field list, so the service on `test` refuses what it sends
   (`missing_xpaths`, or `alto_not_translated` for an ALTO page).
 * **Not pushed.**
+
+## 2026-12-06 — before 2.1.0-beta: the moved parts named with their links
+
+* **Asked (the user, 12-06):** review `test`, `master` and `research` and close the gaps before 2.1.0-beta; `research`
+  never tracks `test` and takes the files `test` updated by name at each tag release.
+* **Found:** #76 merged as `9e2de84`; `research` (`4571345`) synced from it by file, no file lost, no old pin. The
+  README named only the bake-off on `research`; `data_samples/README.md` did not name the moved samples; the
+  `v2.1.0-beta` row left out `processors/ct2_translator.py`, `eval/requirements-eval.txt`, the samples and the
+  tests; the v0.5.0 note still pointed to `tests/test_alignment.py` as if on `test`.
+* **Docs:** the README's "On the `research` branch" section names every moved part with a link and says none is a
+  pipeline step; `data_samples/README.md` names the moved samples; the `v2.1.0-beta` row is complete and links the
+  branch; CONTRIBUTING's research section says how it is synced.
+* **Logs:** a Status line in `doc-schema-v2.plan.md`.
+* **Still open, reported:** the `agent-skill` branch's client offers ALTO and sends no field list by default; this
+  round's agent-skill pull request makes it metadata-only.
+* **The sync at each tag:** the pull request carries this repository's script, rehearsed with this branch standing in
+  for `v2.1.0-beta`.
+* **Not pushed.**
+
+## 2026-12-09 — atrium-project#84 Q23: the job crate through `/translate`; the files as parameters
+* **Asked (the user, 12-08/09):** every service operation that returns paradata takes and returns the hub's job
+  crate (one block per service, merged into `paradata/<distribution>`).
+* **Done (not pushed):**
+  * The shared modules are re-vendored from the hub's #84 Q23 commit.
+  * `/translate` takes `paradata_job` (form part, checked before any translation) and returns it with the call's
+    run in the translator's block: `paradata_job` with `response_format=json`, or the part `paradata-job.json` of
+    `multipart/mixed`.
+    * A bare XML answer cannot carry it, so that request is refused (422 `invalid_paradata_job`).
+    * A part that is not a job crate also gets 422; a re-run under `ATRIUM_PARADATA_JOB_ON_RERUN=fail` gets 409,
+      which `/translate` declares (the hub's follow-up rule).
+    * `service/openapi.json` is re-exported.
+  * **The vocabulary, a local XSD and the field list are parameters**, not `object`: `vocabulary`, `xsd` and
+    `xpaths_file`, each `{name, sha512}` (`main.run_file_parameters`, which replaces `run_input_files`). They shaped
+    the translation but are no distribution, so `paradata/metadata-en` reads `metadata` alone and keeps them visible.
+  * `.env.example` documents `ATRIUM_PARADATA_JOB` and `ATRIUM_PARADATA_JOB_ON_RERUN`.
+  * Docs: `service/README.md` (the field, the part, the errors, the setting), `docs/reference/paradata.md`,
+    `data_samples/README.md` and the CONTRIBUTING `v2.1.0-beta` row. The data samples keep their paradata as
+    written.
+* **Tests:** three job-crate tests in `tests/test_api.py` (JSON, multipart, refusals). The parity test checks the
+  files as parameters on both sides. The fast lane gives 1038 passed, 3 skipped, run in a Python 3.11 venv
+  (fasttext-wheel needs numpy below 2).
+* **Not pushed;** the pins move after the hub merges.
+
+## 2026-12-13 — atrium-project#77: the `ct2` backend back on `test`
+
+* **Asked:** motyc, reviewing the 2.1.0-beta exclusions on atrium-project#77, whether the pilot can still translate
+  metadata without `ct2`; K4TEL: the local option comes back to the default branch.
+* **Restored from `research`:** `processors/ct2_translator.py`, `requirements-ct2.txt`, `test_ct2_translator.py`,
+  `test_ct2_backend.py`; the ct2 hunks of `9e2de84` only (no ALTO): the registry entry, `utils._retrying` and the
+  re-run round, `warm()` in `main.py` and the service's lifespan, the `CT2_*` limits, settings, guards and licence
+  components, the closure entry, and the ct2 tests in seven suites.
+* **New:** the `ct2` Dockerfile target (`FROM api`, `CT2_CUDA` build argument) and compose `translator-ct2` (profile
+  `ct2`, `pull_policy: build`, the model mounted read-only); `/models/` ignored.
+* **Found on a real run** (opus-mt-cs-en converted to int8, the three sample records, CPU): replies kept their
+  SentencePiece pieces (`▁Finder's▁report`), decoded with the source-side model. Fixed: the target-side model
+  (`target.spm` beside `CT2_SP_MODEL`, or `CT2_TARGET_SP_MODEL`); the same run then gives clean English, and its
+  paradata name the model by directory, with no path.
+* **Docs:** README, `translation-backends.md` (a new section: install, convert, families, what to expect),
+  `configuration.md`, `how-it-works.md` (three backends), `reference/cli.md`, `reference/licences.md`,
+  `development.md`, `decisions/backend-choice.md` and `history.md`, `service/README.md`, `data_samples/README.md`.
+* **Tests:** 1136 passed, 3 skipped with ctranslate2 installed; without it the real-library test skips, so
+  `docker.yml`'s `max-skips` is 4 (3 after the split, plus that one).
+* **Not pushed.**
+
+## 2026-12-14 — atrium-project#84: ARÚP's answers of 13 December
+
+* **Answered (motyc, 12-13, [atrium-project#84](https://github.com/ufal/atrium-project/issues/84#issuecomment-7677181580)):**
+  7 (a), the pipeline asks `/translate` for JSON or multipart, which carry the paradata; the bare XML default stays.
+* **Done (not pushed):** `service/README.md` says so; the shared modules re-vendored (the record schema's page and
+  term rules, the reason `invalid_original_name` in the published registry), `service/openapi.json` re-exported;
+  the CONTRIBUTING row. No code change.
+* **Checked:** the fast lane gives 1143 passed, 4 skipped on Python 3.11 (fasttext-wheel has no 3.13 wheel); ruff
+  is clean.
+* **Not pushed;** the pins move after the hub merges.
+
+## 2026-12-14 — v2.1.0-beta prepared (atrium-project#77)
+
+* **Asked (the user, 12-14):** the release check before the pilot handover, and the version bump for the tag.
+* **Merged before it:** the research split, the job crate, ARÚP's answers of 13 December (atrium-project#84), all on
+  `test` with green checks; the hub's `v1` (`a27c78f`) pinned, the shared modules identical to the hub's.
+* **Changed:** `CITATION.cff` (`2.1.0-beta`; `date-released` is the tag day), `para_config.txt`, `service/openapi.json`
+  re-exported (the version only). The CONTRIBUTING `v2.1.0-beta` row: Status empty, as for a released row.
+* **Fixed (the user's cluster check of `ct2`, 12-14):** `CT2_MODEL_DIR` set to a folder holding the converted model
+  in a subfolder (`models/ct2/eurollm-1.7b-int8`) ended the CLI with CTranslate2's bare `RuntimeError` (`Unable to
+  open file 'model.bin'`). `_load_engine` now raises a `TranslationError` naming the fix and the subfolder that
+  holds a model (`_model_dir_hint`); two tests in `tests/test_ct2_backend.py`; `docs/translation-backends.md` and
+  the CONTRIBUTING row say so. Opus-MT cs→en converted into its own folder then gives 3/3 records valid against
+  AMČR 2.2 (`--xsd-strict`), and the service's `json` answer carries the paradata.
+* **Checks:** `check_version.py --tag v2.1.0-beta --require-tag` passes; the fast suite gives 1138 passed, 3 skipped
+  (with `requirements-ct2.txt`); `-m integration` 7 passed; ruff is clean.
+* **Samples (the user, 12-14):** both runs made again on the cluster with this release's code: LINDAT in
+  `in-place_translated_files/xml/`, and the `ct2` backend with Opus-MT cs→en (int8, CPU) in
+  `ct2_translated_files/xml/`; 3/3 records valid against AMČR 2.2 with `--xsd-strict`, every field `ok`.
+  `data_samples/README.md`, the README's research list and the CONTRIBUTING row now say that `ct2_translated_files/`
+  on `test` is this run; the older EuroLLM run stays on `research`. The fast suite gives 1140 passed, 3 skipped.
+* **Not pushed;** the tag waits for motyc's agreement on atrium-project#77.
+
+## 2026-12-14 — the shared modules re-vendored for docproc 1.1 (ARUP-CAS/aiscr-docs-pipeline#21, #22)
+
+* The hub's docproc 1.1 change, copied as it is: `atrium_page_selection.py` reads 1.1's routing (`forced`,
+  `atr_pages`, `select_pages(..., assembled=)`); `atrium_paradata.py`/`atrium_rocrate.py` name the ATR's docproc of
+  the forced pages `docproc-atr` (not stored); the record schema's and the service's wording of the routing.
+  `service/openapi.json` re-exported (descriptions only). No logic of this tool changes.
+* **Not pushed;** the hub pins move with the copies once the hub commit exists.
+
+## 2026-12-15 — tool ids of unreleased builds (ARUP-CAS/aiscr-docs-pipeline#13)
+
+* **Re-vendored from the hub:** `atrium_rocrate.py` and `tests/test_atrium_rocrate.py`. A run's tool is its release
+  page only for a released version; a build whose version names its commit (`git-<sha>`, `0.1.0.dev0+<sha>`) is
+  `<repository>/tree/<sha>`, any other development version its repository. The cluster run of 15 December had named
+  the ATR's dev build and the hub's assemble step by release pages that do not exist. No logic of this tool changes.
+* **Not pushed;** the hub pins move with the copies once the hub commit exists.
+
+## 2026-12-15 (second round) — before v2.1.0-beta: the ATR's run in the job crate
+
+* **Re-vendored from the hub:** `atrium_paradata.py`, `atrium_rocrate.py` and `tests/test_atrium_rocrate.py`.
+  `atrium_rocrate.py --job-add-atr CRATE --atr-output FILE [--atr-stored] [--original-sha512 HEX]` adds the open
+  ATR's run to a document's job crate from the ATR's own RO-Crate (`atrium_paradata.atr_run_record`): the ATR and
+  its components with their own licences, a dated run, the original by name and SHA-512, and the exact bytes it
+  wrote as `atr/docproc-json` (stored) or `docproc-atr` (not stored). The stored docproc's paradata no longer name
+  an "unidentified" ATR run (aiscr-docs-pipeline#13).
+* **Release row:** `CONTRIBUTING.md`'s `v2.1.0-beta` row names the docproc 1.1 and ATR work.
+* **Not pushed;** the hub pins move with the copies once the hub commit exists.

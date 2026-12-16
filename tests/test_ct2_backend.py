@@ -182,6 +182,30 @@ def test_engine_value_error_is_wrapped(monkeypatch):
         b._ensure_loaded()
 
 
+def test_a_folder_without_model_bin_names_the_fix(monkeypatch, tmp_path):
+    """CT2_MODEL_DIR set to the converter's parent folder (2026-12-14, on a cluster): CTranslate2's
+    bare RuntimeError became a traceback. It is a TranslationError naming the subfolder with a model."""
+    (tmp_path / "eurollm-1.7b-int8").mkdir()
+    (tmp_path / "eurollm-1.7b-int8" / "model.bin").write_bytes(b"")
+    error = RuntimeError(f"Unable to open file 'model.bin' in model '{tmp_path}'")
+    monkeypatch.setitem(sys.modules, "ctranslate2", _fake_ctranslate2(engine_error=error))
+    b = CT2Translator(model_dir=str(tmp_path), family="opus", compute_type="int8")
+    with pytest.raises(TranslationError) as excinfo:
+        b._ensure_loaded()
+    message = str(excinfo.value)
+    assert "holds no model.bin" in message and "ct2-transformers-converter" in message
+    assert "its subfolder eurollm-1.7b-int8" in message
+
+
+def test_a_model_that_cannot_load_keeps_ctranslate2s_reason(monkeypatch, tmp_path):
+    (tmp_path / "model.bin").write_bytes(b"")
+    error = RuntimeError("Unsupported model spec revision")
+    monkeypatch.setitem(sys.modules, "ctranslate2", _fake_ctranslate2(engine_error=error))
+    b = CT2Translator(model_dir=str(tmp_path), family="opus", compute_type="int8")
+    with pytest.raises(TranslationError, match="cannot load the model .*Unsupported model spec revision"):
+        b._ensure_loaded()
+
+
 def test_real_ctranslate2_rejects_int4_through_the_backend(tmp_path):
     """Against the real library when it is installed (requirements-ct2.txt):
     the backend's own error fires before CTranslate2's bare ValueError."""

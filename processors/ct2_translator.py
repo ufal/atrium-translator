@@ -35,6 +35,10 @@ Configuration (env, or constructor kwargs)
     CT2_MODEL_DIR      Path to the converted CTranslate2 model directory (required).
     CT2_MODEL_FAMILY   "eurollm" (default) | "madlad" | "nllb" | "opus".
     CT2_SP_MODEL       Path to the SentencePiece model (required for NMT families).
+    CT2_TARGET_SP_MODEL  The target side's SentencePiece model, for a family with two (Opus-MT:
+                       ``source.spm`` and ``target.spm``). Unset: ``target.spm`` beside
+                       CT2_SP_MODEL when the family is ``opus`` and the file is there, else
+                       CT2_SP_MODEL (MADLAD-400 and NLLB-200 share one model).
     CT2_TOKENIZER_DIR  Path to the Hugging Face tokenizer files (EuroLLM). Unset: CT2_MODEL_DIR
                        when the converter copied them there (--copy_files), else the
                        directory of CT2_SP_MODEL when it holds a Hugging Face checkpoint.
@@ -117,6 +121,23 @@ def _runtime_hint(device: str, error: Exception) -> str:
     elif device != "cpu":
         message += " — check the GPU's free memory and driver, or set CT2_DEVICE=cpu."
     return message
+
+
+def _model_dir_hint(model_dir: str, error: Exception) -> str:
+    """The message for a CT2_MODEL_DIR that CTranslate2 cannot load, with the fix."""
+    folder = Path(model_dir)
+    if (folder / "model.bin").is_file():
+        return f"CTranslate2 cannot load the model in CT2_MODEL_DIR={model_dir!r}: {error}"
+    message = (
+        f"CT2_MODEL_DIR={model_dir!r} holds no model.bin, so it is not a converted CTranslate2 model: set it to"
+        " the folder ct2-transformers-converter wrote (see docs/translation-backends.md)"
+    )
+    inside = sorted(p.parent.name for p in folder.glob("*/model.bin")) if folder.is_dir() else []
+    if len(inside) == 1:
+        message += f"; a model is in its subfolder {inside[0]}"
+    elif inside:
+        message += f"; models are in its subfolders {', '.join(inside)}"
+    return message + "."
 
 
 # Model family -> para_config.txt component carrying that model's licence.
@@ -299,6 +320,7 @@ class CT2Translator:
         self.model_dir = model_dir if model_dir is not None else os.environ.get("CT2_MODEL_DIR", "")
         self.family = (family if family is not None else os.environ.get("CT2_MODEL_FAMILY", "eurollm")).lower().strip()
         self.sp_model = sp_model if sp_model is not None else os.environ.get("CT2_SP_MODEL", "")
+        self.target_sp_model = os.environ.get("CT2_TARGET_SP_MODEL", "")
         self.tokenizer_dir = tokenizer_dir if tokenizer_dir is not None else os.environ.get("CT2_TOKENIZER_DIR", "")
         self.device = device if device is not None else os.environ.get("CT2_DEVICE", "cpu")
         self.compute_type = compute_type if compute_type is not None else os.environ.get("CT2_COMPUTE_TYPE", "int8")
@@ -318,6 +340,8 @@ class CT2Translator:
         # Lazily-initialised heavy handles (see _ensure_loaded).
         self._engine = None
         self._sp = None
+        # The SentencePiece model the reply is decoded with (Opus-MT has its own target one).
+        self._target_sp = None
         self._tokenizer = None
         self._probed = False
         # The tokens that write a newline (see _line_end_tokens); None until first asked.
@@ -487,8 +511,15 @@ class CT2Translator:
             raise TranslationError(
                 f"CTranslate2 rejected device={self.device!r} compute_type={self.compute_type!r}: {e}"
             ) from e
+        except RuntimeError as e:
+            # A folder that is not the converter's output (its parent, say) has no model.bin, and
+            # CTranslate2 says only "Unable to open file 'model.bin' in model ...": a bare traceback
+            # instead of the fix (the release check of 2026-12-14).
+            raise TranslationError(_model_dir_hint(self.model_dir, e)) from e
         if self.family in _NMT_FAMILIES:
             self._sp = self._load_sp()
+            target = self._target_sp_path()
+            self._target_sp = self._load_sp(target) if target else self._sp
         # Published last: a thread that sees the engine also sees what it needs.
         self._engine = engine
 
@@ -509,14 +540,31 @@ class CT2Translator:
                 f"valid values: {', '.join(valid)}."
             )
 
-    def _load_sp(self):
+    def _load_sp(self, path: str | None = None):
         if not self.sp_model:
             raise TranslationError(f"CT2_SP_MODEL is required for the '{self.family}' family but was not set.")
         try:
             import sentencepiece as spm  # noqa: PLC0415
         except ImportError as e:
             raise TranslationError(f"sentencepiece is not installed (install requirements-ct2.txt): {e}") from e
-        return spm.SentencePieceProcessor(model_file=self.sp_model)
+        return spm.SentencePieceProcessor(model_file=path or self.sp_model)
+
+    def _target_sp_path(self) -> str:
+        """The target side's SentencePiece model when it is not CT2_SP_MODEL, else ``""``.
+
+        Opus-MT checkpoints carry two (``source.spm``, ``target.spm``): a reply decoded with the
+        source one keeps its pieces as they are (``▁Finder's▁report``), which a converted
+        opus-mt-cs-en showed on 2026-12-13. MADLAD-400 and NLLB-200 share one model.
+        """
+        if self.target_sp_model:
+            if not Path(self.target_sp_model).is_file():
+                raise TranslationError(f"CT2_TARGET_SP_MODEL={self.target_sp_model!r} is not a file.")
+            return self.target_sp_model
+        if self.family == "opus":
+            sibling = Path(self.sp_model).with_name("target.spm")
+            if sibling.is_file() and sibling != Path(self.sp_model):
+                return str(sibling)
+        return ""
 
     def _tokenizer_source(self) -> str:
         """The directory to load the EuroLLM tokenizer from.
@@ -566,8 +614,10 @@ class CT2Translator:
         CTranslate2's conversion guides: SentencePiece pieces followed by ``</s>`` (which
         ``SentencePieceProcessor.encode`` does not add), MADLAD-400 with its ``<2xx>``
         target-language token in front, NLLB with the source-language code in front and
-        the target-language code as the decoder prefix. Written from those guides; not
-        run against a converted NMT checkpoint here.
+        the target-language code as the decoder prefix. The reply is decoded with the
+        target side's SentencePiece model (Opus-MT has its own; see _target_sp_path). Run on a
+        converted Opus-MT checkpoint (opus-mt-cs-en, 2026-12-13); MADLAD-400 and NLLB-200 are
+        written from the guides, not run here.
         """
         tokens = self._sp.encode(text, out_type=str) + ["</s>"]
         target_prefix = None
@@ -611,7 +661,7 @@ class CT2Translator:
         if target_prefix is not None and out_tokens[: len(target_prefix[0])] == target_prefix[0]:
             out_tokens = out_tokens[len(target_prefix[0]) :]
         out_tokens = [tok for tok in out_tokens if tok != "</s>"]
-        translated = self._sp.decode(out_tokens)
+        translated = (self._target_sp or self._sp).decode(out_tokens)
         self._guard(text, translated)
         return translated
 

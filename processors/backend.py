@@ -20,11 +20,11 @@ no glossary API.
 A ``get_backend`` factory returns the configured implementation.  The default
 backend is ``"lindat"`` (the existing ``LindatTranslator``), which structurally
 satisfies the Protocol without any behavioural changes to
-``processors/translator.py``.  ``"openai_compatible"`` selects the free/low-cost
-LLM API adapter (``processors/llm_translator.py``), and ``"ct2"`` the CTranslate2
-self-host backend (``processors/ct2_translator.py``).  Registering ``ct2`` costs
-nothing at import time: that module defers ``ctranslate2`` / ``sentencepiece`` to
-the first ``translate`` call, so ``get_backend`` works without them installed.
+``processors/translator.py``.  ``"openai_compatible"`` selects the OpenAI-compatible
+LLM API adapter (``processors/llm_translator.py``), and ``"ct2"`` a CTranslate2 model run
+locally (``processors/ct2_translator.py``).  Registering ``ct2`` costs nothing at import
+time: that module defers ``ctranslate2`` / ``sentencepiece`` / ``transformers`` to the first
+``warm`` or ``translate`` call, so ``get_backend`` works without them installed.
 
 Beyond the Protocol, ``main.process_single_file`` relies on a small
 compatibility surface every backend must expose: ``vocabulary`` (dict),
@@ -83,10 +83,10 @@ def _ensure_registry() -> None:
 
     _REGISTRY["lindat"] = LindatTranslator
     _REGISTRY["openai_compatible"] = LLMTranslator
-    # Phase 3 (issue #4): the CTranslate2 self-host backend. Importing its module
-    # is light — ctranslate2 / sentencepiece load lazily on first translate(),
-    # which raises TranslationError with an install hint when they are absent —
-    # so registering it keeps this module free of heavy dependencies.
+    # The CTranslate2 backend that runs a model locally (issue #4 Phase 3; back on `test` for
+    # 2.1.0-beta, atrium-project#77). Importing its module is light -- ctranslate2 /
+    # sentencepiece load lazily on first use, which raises TranslationError with an install hint
+    # when they are absent -- so registering it keeps this module free of heavy dependencies.
     _REGISTRY["ct2"] = CT2Translator
 
 

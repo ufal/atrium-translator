@@ -125,7 +125,7 @@ def test_get_backend_forwards_kwargs(mock_get):
 
 
 def _block_ct2_imports(monkeypatch):
-    """Make `import ctranslate2` / `import sentencepiece` fail, as on the default image."""
+    """Make `import ctranslate2` / `import sentencepiece` fail, as on the published images."""
     monkeypatch.setitem(sys.modules, "ctranslate2", None)
     monkeypatch.setitem(sys.modules, "sentencepiece", None)
 

@@ -439,6 +439,42 @@ def test_nmt_input_is_what_the_checkpoint_tokenizer_would_produce(family, source
     assert kwargs.get("target_prefix") == prefix
 
 
+class _PieceSp(_EchoSp):
+    """A target-side model: joins SentencePiece pieces back into words."""
+
+    def decode(self, tokens):
+        return "".join(tokens).replace("\u2581", " ").strip()
+
+
+def test_an_opus_reply_is_decoded_with_the_target_model(tmp_path, monkeypatch):
+    """Opus-MT has two SentencePiece models; decoded with the source one, a reply kept its pieces
+    (`▁Finder's▁report`, opus-mt-cs-en converted on 2026-12-13)."""
+    monkeypatch.delenv("CT2_TARGET_SP_MODEL", raising=False)
+    (tmp_path / "source.spm").write_bytes(b"s")
+    (tmp_path / "target.spm").write_bytes(b"t")
+    backend = CT2Translator(model_dir="/models/opus", family="opus", sp_model=str(tmp_path / "source.spm"))
+    assert backend._target_sp_path() == str(tmp_path / "target.spm")
+    backend._sp, backend._target_sp = _EchoSp(), _PieceSp()
+    backend._guard = lambda source, translated: None
+
+    class _Pieces(_EchoEngine):
+        def translate_batch(self, batch, **kwargs):
+            return [SimpleNamespace(hypotheses=[["\u2581The", "\u2581castle", "\u2581stands", "</s>"]])]
+
+    backend._engine = _Pieces()
+    assert backend._translate_nmt("Hrad stojí", "cs", "en") == "The castle stands"
+
+
+def test_a_shared_model_family_decodes_with_its_one_model(tmp_path, monkeypatch):
+    monkeypatch.delenv("CT2_TARGET_SP_MODEL", raising=False)
+    (tmp_path / "target.spm").write_bytes(b"t")
+    madlad = CT2Translator(model_dir="/m", family="madlad", sp_model=str(tmp_path / "sp.model"))
+    assert madlad._target_sp_path() == ""
+    monkeypatch.setenv("CT2_TARGET_SP_MODEL", str(tmp_path / "missing.spm"))
+    with pytest.raises(TranslationError, match="CT2_TARGET_SP_MODEL"):
+        CT2Translator(model_dir="/m", family="opus", sp_model=str(tmp_path / "sp.model"))._target_sp_path()
+
+
 def test_the_decoding_budget_follows_the_source_length(monkeypatch):
     # The fake tokenizer gives every text 3 tokens: 4 * 3 + 32 = 44, under the 2048 cap.
     tokenizer = _FakeTokenizer()

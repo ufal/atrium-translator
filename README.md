@@ -75,7 +75,7 @@ C-TX-000000000,,//amcr:amcr/amcr:dokument/amcr:popis,"Záchranný výzkum při s
 
 `out/paradata/` holds the run's paradata. The ALTO page in the same folder is skipped, because this is a metadata
 run. [data_samples/in-place_translated_files/xml/](data_samples/in-place_translated_files/xml/) holds the output of
-the same run, made with v2.0.1-beta, with its paradata in `paradata/`
+the same run, with its paradata in `paradata/`
 ([data_samples/README.md](data_samples/README.md)). Releases before 2.0.0-beta are described by the README at their
 tag.
 
@@ -99,9 +99,10 @@ log (`include_log`) and an XSD verdict (`XSD_PATH`). What stays different, and w
 
 The default backend is the [LINDAT translation service](https://lindat.mff.cuni.cz/services/translation/) (CUBBITT).
 Two alternatives can be selected: a language model behind an OpenAI-compatible API (the recommended self-hosted one is
-Qwen3.8-27B), and a self-hosted CTranslate2 model (`ct2`). Each document is translated in pieces: an ALTO text block,
-or a metadata field. Unless the source language is
-given, FastText identifies it per piece, and a guess is used only when it is confident and names a language the
+Qwen3.8-27B) and, where no service can be reached, a CTranslate2 model run inside the translator (`ct2`; the `ct2`
+image, built locally: [how](docs/translation-backends.md#a-model-run-locally-ct2)). Each document is translated in
+pieces: an ALTO text block, or a metadata field. Unless the source language is given, FastText identifies it per
+piece, and a guess is used only when it is confident and names a language the
 backend can translate. Long texts are split at sentence boundaries. When a vocabulary is loaded, its terms keep
 their agreed English: the LINDAT backend masks them before translation and restores them afterwards; the language
 models get them as a glossary. Every reply is checked against its source. A reply that is empty, runaway, cut
@@ -143,6 +144,23 @@ them: the linguistic layer, the entities, the TEITOK file and the English metada
 
 More: the service's [Known limits](service/README.md#known-limits).
 
+## On the `research` branch
+
+What left this tool's releases in 2.1.0-beta is on the
+[`research` branch](https://github.com/ufal/atrium-translator/tree/research), which has no CI, images or releases
+([CONTRIBUTING](CONTRIBUTING.md#the-research-branch) says how it is kept in step). None of it is a pipeline step.
+
+- **ALTO translation** with its dual-pass reconstruction: `--alto`, `--fast-align` and the service's `is_alto` and
+  `fast_align`, in [`utils.py`](https://github.com/ufal/atrium-translator/blob/research/utils.py) and [`main.py`](https://github.com/ufal/atrium-translator/blob/research/main.py); the
+  [sample page](https://github.com/ufal/atrium-translator/blob/research/data_samples/my_documents/sample.alto.xml), its [translation](https://github.com/ufal/atrium-translator/tree/research/data_samples/in-place_translated_files/alto)
+  and `tests/test_alignment.py`.
+- **An older `ct2` sample run** (EuroLLM, [`ct2_translated_files/`](https://github.com/ufal/atrium-translator/tree/research/data_samples/ct2_translated_files/xml)).
+  The `ct2` backend itself is back in the tool (atrium-project#77, 13 December), with a run of Opus-MT cs→en in
+  [`data_samples/ct2_translated_files/`](data_samples/ct2_translated_files/xml).
+- **The backend bake-off** (#4): [`eval/bakeoff.py`](https://github.com/ufal/atrium-translator/blob/research/eval/bakeoff.py), its
+  [results](https://github.com/ufal/atrium-translator/tree/research/eval/results/issue4_bakeoff_2610) and the [evaluation page](https://github.com/ufal/atrium-translator/blob/research/docs/evaluation/backends.md);
+  [`eval/langid_report.py`](https://github.com/ufal/atrium-translator/blob/research/eval/langid_report.py), a per-block language report on ALTO pages.
+
 ## Documentation
 
 | For                 | To                                                          | Read                                                                                                                                                   |
@@ -171,7 +189,8 @@ terms. The LINDAT translation and UDPipe services are offered under the
 [LINDAT Terms of Use](https://lindat.mff.cuni.cz/en/terms-of-use), and their CUBBITT and UDPipe models are
 CC BY-NC-SA 4.0. The [FastText language-identification model](https://huggingface.co/facebook/fasttext-language-identification)
 is CC BY-NC 4.0 and is used only when the source language is detected. The AMČR and TEATER vocabularies are CC0. A
-self-hosted model has its own licence; Qwen3.8-27B, for example, is Apache-2.0. No licence of an output is
+self-hosted model has its own licence; Qwen3.8-27B, for example, is Apache-2.0, and with `ct2` the CTranslate2 engine
+(MIT) and the model family (EuroLLM and MADLAD-400 Apache-2.0, Opus-MT CC BY 4.0, NLLB-200 CC BY-NC 4.0) are listed. No licence of an output is
 computed: the rights in an output follow the source document (the hub's
 [Licences and paradata](https://ufal.github.io/atrium-project/ecosystem/licences/)).
 The components, when each is used, and the inventory in [para_config.txt](para_config.txt):

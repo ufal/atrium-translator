@@ -1,8 +1,10 @@
 # atrium-translator — local development and single-host deployment.
 #
-# Two services, one per entry point:
-#   translator  → the batch CLI   (Dockerfile `base` stage, ENTRYPOINT python main.py)
-#   api         → the HTTP service (Dockerfile `api` stage,  ENTRYPOINT python -m service.api)
+# Two services, one per entry point, and an optional third:
+#   translator      → the batch CLI   (Dockerfile `base` stage, ENTRYPOINT python main.py)
+#   api             → the HTTP service (Dockerfile `api` stage,  ENTRYPOINT python -m service.api)
+#   translator-ct2  → the HTTP service with the `ct2` backend, a model run locally (`ct2` stage,
+#                     built here, never published; profile `ct2`)
 #
 # There used to be three. `translator-batch` built the same `base` stage as
 # `translator` but without the ATRIUM_RUNNER_* build args, so paradata written by
@@ -101,6 +103,45 @@ services:
     # is raised from Compose's 10s default: the stage allows uvicorn 20s to drain
     # in-flight requests plus up to 25s in serve_lifecycle, so 10s would SIGKILL
     # mid-drain. Matches atrium-project/docs/templates/k8s's grace budget. (#55)
+    stop_grace_period: 60s
+
+  # ── HTTP API with a model run locally (TRANSLATION_BACKEND=ct2) ─────────────
+  # `docker compose --profile ct2 up --build translator-ct2`. Built here only: the `ct2` target is
+  # not published with a release. Put a CTranslate2-converted model in ./models/ct2 (or set
+  # CT2_MODEL_HOST_DIR) and its family in .env (CT2_MODEL_FAMILY, and CT2_SP_MODEL for an NMT
+  # family); docs/translation-backends.md says how to convert one. On a GPU, build with
+  # `--build-arg CT2_CUDA=true`, set CT2_DEVICE=cuda, and add the deploy block below.
+  translator-ct2:
+    profiles: ["ct2"]
+    build:
+      context: .
+      target: ct2
+    image: atrium-translator-ct2:local
+    pull_policy: build
+    user: "${ATRIUM_UID:-10001}:0"   # see the translator service above (roadmap B6)
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PORT: ${PORT:-8000}
+      HF_HOME: /cache/huggingface
+      TRANSLATION_BACKEND: ct2
+      CT2_MODEL_DIR: /models/ct2
+      UDPIPE_URL: ${UDPIPE_URL:-}
+    ports:
+      - "${PORT:-8000}:${PORT:-8000}"
+    volumes:
+      - ./data:/data
+      - hf-cache:/cache/huggingface
+      - ./config.txt:/app/config.txt:ro
+      - ${CT2_MODEL_HOST_DIR:-./models/ct2}:/models/ct2:ro
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
     stop_grace_period: 60s
 
 volumes:

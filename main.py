@@ -91,8 +91,8 @@ def build_run_config(
 
     Settings only (atrium-project#84 decision 1): never a path or the name of a file the run read
     or wrote. The records are the run's inputs and outputs by distribution name; the vocabulary, a
-    local XSD and the command line's field list are input entries by file name and SHA-512
-    (`run_input_files`, decision 2). An XSD given as a URL is a setting (``xsd_url``).
+    local XSD and the command line's field list are parameters by file name and SHA-512
+    (`run_file_parameters`, atrium-project#84 Q23). An XSD given as a URL is a setting (``xsd_url``).
 
     *mode* is ``alto``, ``metadata`` or, when each file's root element decides, ``detect``.
     *translator* is the live backend when there is one: its ``base_url`` (LINDAT) or
@@ -195,7 +195,7 @@ def degenerate_replies(translator) -> int | None:
 
 def _build_paradata_config(args, config: configparser.ConfigParser, translator=None, allowed_languages=None) -> dict:
     """The command line's run parameters, through the builder the service uses (``build_run_config``):
-    settings only; the files it reads are input entries (``run_input_files``). With the live
+    settings only; the files it reads are parameters by name and SHA-512 (``run_file_parameters``). With the live
     *translator*, what its backend reports (``describe()``, the LINDAT host) and the languages it
     accepts, as the service records them once its backend is warm."""
     return build_run_config(
@@ -214,13 +214,20 @@ def _build_paradata_config(args, config: configparser.ConfigParser, translator=N
     )
 
 
-def run_input_files(*, vocabulary=None, xsd=None, xpaths=None) -> list[str]:
-    """The files a run reads besides the records (atrium-project#84 decisions 1 and 2): the
-    vocabulary, a local XSD (an XSD URL is a setting) and the command line's field list, as input
-    entries by file name and SHA-512 (``ParadataLogger.add_input_files``). Those not given, or not
-    files, are left out."""
-    paths = [vocabulary, None if "://" in str(xsd or "") else xsd, xpaths]
-    return [str(p) for p in paths if p and Path(str(p)).is_file()]
+def run_file_parameters(*, vocabulary=None, xsd=None, xpaths=None) -> dict:
+    """The files a run reads besides the record, as the parameters they are (atrium-project#84 Q23):
+    ``vocabulary``, ``xsd`` (a local one; an XSD URL is the setting ``xsd_url``) and the command
+    line's field list ``xpaths_file``, each ``{"name": <file name>, "sha512": …}``. They shaped the
+    translation but are no distribution, so they are not the action's `object`: in AMČR's
+    `paradata/metadata-en` the object is `metadata` alone. Those not given, or not files, are left out."""
+    from atrium_paradata import name_only, sha512_of
+
+    files = {"vocabulary": vocabulary, "xsd": None if "://" in str(xsd or "") else xsd, "xpaths_file": xpaths}
+    return {
+        key: {"name": name_only(str(path)), "sha512": sha512_of(path=str(path))}
+        for key, path in files.items()
+        if path and Path(str(path)).is_file()
+    }
 
 
 def _run_mode(args) -> str:
@@ -511,8 +518,8 @@ def parse_arguments():
         type=str,
         default=None,
         help="Translation backend to use: 'lindat' (default, LINDAT CUBBITT), "
-        "'openai_compatible' (free/low-cost OpenAI-compatible LLM API, configured "
-        "via LLM_* env vars) or 'ct2' (self-hosted CTranslate2 model, needs "
+        "'openai_compatible' (an OpenAI-compatible LLM API, configured via the LLM_* "
+        "env vars) or 'ct2' (a CTranslate2 model run locally, needs "
         "requirements-ct2.txt and the CT2_* env vars). Default: config "
         "'translation_backend', then env TRANSLATION_BACKEND, then 'lindat'. "
         "See docs/translation-backends.md.",
@@ -729,7 +736,7 @@ def process_single_file(
     # response (atrium-project#53). See processors/limit_notes.py for why one collector per
     # call is sound.
     with collecting() as limit_notes, open(partial_log_path, "w", encoding="utf-8", newline="") as csv_file:
-        csv_writer = csv.writer(csv_file)
+        csv_writer = csv.writer(csv_file, lineterminator="\n")
         # `status` (last column): ok | rerun | approx_alignment | untranslated | unsupported_lang — how the
         # line's translation was obtained, so a reviewer can go straight to the lines
         # that were flagged during processing (see utils.STATUS_*).
@@ -986,12 +993,11 @@ def main() -> int:
         # directory, a run started elsewhere recorded version "unknown" and UNKNOWN licences.
         config_dir=str(Path(__file__).resolve().parent),
     ) as _logger:
-        # The vocabulary, a local XSD and the field list, by file name and SHA-512 (decision 1).
-        _logger.add_input_files(
-            *run_input_files(
-                vocabulary=getattr(args, "vocabulary", None), xsd=args.xsd, xpaths=getattr(args, "xpaths", None)
-            )
-        )
+        # The vocabulary, a local XSD and the field list: parameters, by file name and SHA-512.
+        for key, value in run_file_parameters(
+            vocabulary=getattr(args, "vocabulary", None), xsd=args.xsd, xpaths=getattr(args, "xpaths", None)
+        ).items():
+            _logger.set_parameter(key, value)
         if args.mode_explicit and not args.alto and not args.xpaths:
             print("[ERROR] Specify either the --alto flag or the field list with --xpaths FILE.")
             return _refused(_logger)
