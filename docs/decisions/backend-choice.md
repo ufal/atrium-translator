@@ -77,3 +77,19 @@ pilot's frame of 30 September:
 Open after the decision: a bilingual read of the fields where Qwen3.8 and LINDAT differ most, with AMČR, before Qwen
 is offered for `metadata-en`; the FP8 model on two 24 GB cards; and LINDAT's written permission
 ([Suggested next steps](../evaluation/backends.md#suggested-next-steps)).
+
+## 2026-12: the CTranslate2 backend leaves the tool
+
+The main line carries the production tool only (motyc on atrium-keyword-extract#2). With no deployment using it, the
+`ct2` backend, the bake-off harness, the language-ID report and the evaluation pages moved to the `research` branch
+in 2.1.0-beta. `lindat` and `openai_compatible` stay; the decisions above are unchanged.
+
+## 2026-12-13: `ct2` back in the tool, as the local option
+
+Reviewing the 2.1.0-beta exclusions, motyc asked whether the pilot can still translate metadata without the `ct2`
+backend ([atrium-project#77](https://github.com/ufal/atrium-project/issues/77)): LINDAT and `openai_compatible` both
+need a service to call. `ct2` came back to `test` for 2.1.0-beta with its settings, limits and licence components, and a
+`ct2` image target, built locally, never published. A run on a converted Opus-MT checkpoint found its replies decoded
+with the source-side SentencePiece model; they are now decoded with the target one. The decisions above are unchanged:
+`lindat` stays the default, Qwen3.8-27B through `openai_compatible` the recommended alternative, and EuroLLM is not
+recommended. The bake-off stays on the `research` branch.

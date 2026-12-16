@@ -8,7 +8,8 @@
     "--repo-root . --worktree",
     "The pilot pins `-api`; `base` is the batch CLI of the same stage (main.py), published,",
     "never pinned. processors/ct2_translator.py and llm_translator.py are the selectable",
-    "backends (TRANSLATION_BACKEND); the default is LINDAT."
+    "backends (TRANSLATION_BACKEND); the default is LINDAT. ct2's libraries",
+    "(requirements-ct2.txt) are in the locally built `ct2` target only, not in this image."
   ],
   "image": "ghcr.io/ufal/atrium-translator-api",
   "target": "api",

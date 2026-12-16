@@ -9,6 +9,9 @@
 /data/*
 !/data/.gitkeep
 downloaded_inputs/
+# A CTranslate2 model for the `translator-ct2` compose service (./models/ct2, mounted read-only);
+# models are never committed.
+/models/
 
 # A document's CSV log while it is being written (main.py swaps it into
 # <doc>_log.csv when the document is done); left behind only by a killed run.

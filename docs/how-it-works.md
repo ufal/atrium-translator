@@ -356,26 +356,28 @@ format: [reference/vocabulary.md](reference/vocabulary.md).
 
 ## The three backends
 
-| Name                   | Class              | Glossary                                         | Configured by                                                                                                                                              |
-|------------------------|--------------------|--------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `lindat` (the default) | `LindatTranslator` | no; Tag-and-Protect instead                      | `TRANSLATION_URL`, defaulting to LINDAT's CUBBITT API. The model list is read **live** from the API's `/models` and composed as `<src>-<tgt>`              |
-| `openai_compatible`    | `LLMTranslator`    | in the prompt, with optional descriptions        | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`, optional `LLM_PROVIDER`, `LLM_LANGUAGES`, `LLM_EXTRA_BODY`. Raw REST, no vendor SDK; no model id is hard-coded |
-| `ct2`                  | `CT2Translator`    | in the prompt for `eurollm`; none for NMT models | `CT2_MODEL_DIR`, `CT2_MODEL_FAMILY` (`eurollm`, `madlad`, `nllb`, `opus`), `CT2_SP_MODEL`, `CT2_DEVICE`, `CT2_COMPUTE_TYPE`; needs `requirements-ct2.txt`  |
+| Name                   | Class              | Glossary                                       | Configured by                                                                                                                                              |
+|------------------------|--------------------|------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `lindat` (the default) | `LindatTranslator` | no; Tag-and-Protect instead                    | `TRANSLATION_URL`, defaulting to LINDAT's CUBBITT API. The model list is read **live** from the API's `/models` and composed as `<src>-<tgt>`              |
+| `openai_compatible`    | `LLMTranslator`    | in the prompt, with optional descriptions      | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`, optional `LLM_PROVIDER`, `LLM_LANGUAGES`, `LLM_EXTRA_BODY`. Raw REST, no vendor SDK; no model id is hard-coded |
+| `ct2`                  | `CT2Translator`    | EuroLLM: in the prompt; the NMT families: none | `CT2_MODEL_DIR`, `CT2_MODEL_FAMILY` and the other `CT2_*`; a CTranslate2 model run in the process, CPU or GPU (`requirements-ct2.txt`, the `ct2` image)    |
 
 The selection order is `--backend` → `translation_backend` in config.txt → `TRANSLATION_BACKEND` → `lindat`; an
 unknown name raises, with the list of available ones. Every setting: [configuration.md](configuration.md).
 
 **LINDAT stays the default; the self-hosted alternative is Qwen3.8-27B through `openai_compatible`.** The bake-off
 found it close to LINDAT on every measured check, and `ct2` with EuroLLM no longer recommended
-([the decision](decisions/backend-choice.md), [the evidence](evaluation/backends.md)). The `ct2` backend stays for
-MADLAD-400, NLLB-200 and Opus-MT, which the pilot does not measure. Its heavy imports (`ctranslate2`,
-`sentencepiece`) load on first use and fail with an install hint when `requirements-ct2.txt` is missing; the model
-loads and runs one short generation at start-up, so a model that cannot run stops the run there, with the fix.
+([the decision](decisions/backend-choice.md), [the evidence](evaluation/backends.md)). **`ct2` runs a model inside the
+translator itself**, with no server to call: for a deployment where neither LINDAT nor an LLM server can be reached.
+It loads at start-up and runs one short generation, so a model that cannot run stops the service or the CLI before any
+record; a degenerate segment's end-of-document re-run is decoded with a wider beam, since the same greedy request would
+get the same reply. How to get a model and what each family is good for:
+[translation-backends.md](translation-backends.md#a-model-run-locally-ct2).
 
 **Which languages.** `lindat` offers the `<src>-<tgt>` pairs the LINDAT API lists, falling back to a built-in list
 of six pairs into English (`cs`, `de`, `fr`, `pl`, `ru`, `uk`) when the API cannot be reached; it is Czech-centric
-and has, for instance, no `cs-it` or `hu-en`. `openai_compatible` and `ct2` offer the languages in `LLM_LANGUAGES` /
-`CT2_LANGUAGES`; the LLM backend lists nothing unless `LLM_LANGUAGES` is set, so it refuses nothing.
+and has, for instance, no `cs-it` or `hu-en`. `openai_compatible` and `ct2` offer the languages in `LLM_LANGUAGES` and
+`CT2_LANGUAGES`; each lists nothing unless that is set, so it refuses nothing.
 
 **A pair the backend cannot translate is refused, never rerouted.** LINDAT used to send any pair it has
 no model for to `cs-en` without a word, so `cs→it` wrote English into `_it.xml` and `hu→en` translated Hungarian as

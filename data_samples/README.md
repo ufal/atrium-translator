@@ -14,11 +14,11 @@ data_samples/
 │   ├── C-L000000103.xml              an invented site, in an OAI-PMH envelope
 │   └── sample.alto.xml               a synthetic two-line ALTO page (the test fixture of tests/fixtures/)
 ├── vocabulary.csv                    the glossary (keyword-extract's curated list, see below)
-├── in-place_translated_files/        --output-mode replace (the default), made with v2.0.1-beta
+├── in-place_translated_files/        --output-mode replace (the default); its paradata name the version
 │   ├── xml/                          the three records: <doc>_en.xml, <doc>_log.csv, paradata/
 │   └── alto/                         the ALTO page (research use, not a pipeline step): sample_en.alto.xml, sample_log.csv, paradata/
-└── ct2_translated_files/             the same three records through the self-hosted ct2 backend, made on a GPU
-    └── xml/                          <doc>_en.xml, <doc>_log.csv, paradata/
+└── ct2_translated_files/             the same job with --backend ct2: EuroLLM-1.7B-Instruct, on a GPU
+    └── xml/                          the three records: <doc>_en.xml, <doc>_log.csv, paradata/
 ```
 
 | Folder                           | Backend                                  | `--source_lang` | `--xsd`  | Result                                 |
@@ -27,11 +27,12 @@ data_samples/
 | `in-place_translated_files/alto` | `lindat`                                 | `cs`            | —        | both lines translated, boxes kept      |
 | `ct2_translated_files/xml`       | `ct2` (EuroLLM-1.7B-Instruct, int8, GPU) | `cs`            | AMČR 2.2 | the run's `XSD:` line, in its paradata |
 
-**The `xml` folder has the shape of AMČR's production job**: LINDAT, `replace`, `--source_lang cs`, the curated
-vocabulary, validated against AMČR 2.2, and the field list of [amcr-fields.example.txt](../amcr-fields.example.txt),
-an example: AMČR sends its own list with each job. Its paradata record the field list (`parameters.xpaths`) and the
-vocabulary terms protected; each field's `status` is in the document's `_log.csv`. ALTO translation is research and
-batch use, not a step of the AMČR pipeline, whose job is the record-level `metadata` → `metadata-en` translation.
+**`in-place_translated_files/xml` has the shape of AMČR's production job**: LINDAT, `replace`, `--source_lang cs`, the
+curated vocabulary, validated against AMČR 2.2, and the field list of
+[amcr-fields.example.txt](../amcr-fields.example.txt), an example: AMČR sends its own list with each job. Its paradata
+record the field list (`parameters.xpaths`) and the vocabulary terms protected; each field's `status` is in the
+document's `_log.csv`. ALTO translation is research and batch use, not a step of the AMČR pipeline, whose job is
+the record-level `metadata` → `metadata-en` translation.
 
 Each folder holds, per input document:
 
@@ -79,8 +80,9 @@ coincided with the degenerate replies that motivated the guard — and commit a 
 its paradata into the folder's `paradata/`; commit them with the folder, as the run wrote them (the whitespace hooks
 leave the sample folders alone, so the SHA-512s in the paradata still match; keep the logs' line ends, as the run
 wrote them, for the same reason). The paradata `config` holds the run's settings; the records are its `metadata`
-inputs and `metadata-en` outputs, and the vocabulary, the field list, a local XSD and each `_log.csv` are entries by
-file name and SHA-512, never by the path the command line was given (atrium-project#84).
+inputs and `metadata-en` outputs. The vocabulary, the field list and a local XSD are parameters, and each `_log.csv`
+is an output entry; all are named by file name and SHA-512, never by the path the command line was given
+(atrium-project#84). Samples written before 2.1.0-beta name the first three as input entries.
 
 ```bash
 # AMČR-shaped metadata, LINDAT, replace: the production shape

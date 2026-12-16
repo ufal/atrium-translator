@@ -64,16 +64,19 @@ the component licences with [para_licenses.py](../../para_licenses.py). Every fi
 `config` holds the run's settings only (`source_lang`, `target_lang`, `formats`, `mode`: `alto`, `metadata` or
 `detect`, `output_mode`, `translation_backend`, `xsd_url`, `xsd_strict`, `fast_align`, `chunk_limit`), the
 language-ID model and the translation endpoint
-actually resolved (`lang_id_model`, `translation_api`), the source-language policy (`default_source_lang`,
+actually resolved (`lang_id_model`, `translation_api`; with `ct2` instead `ct2_model`, the model directory's name and
+never its path, `ct2_model_family`, `ct2_device`, `ct2_compute_type`), the source-language policy (`default_source_lang`,
 `fasttext_confidence_threshold`, `lang_id_min_letters`, `lang_id_languages`: the languages the backend translates
 into the target), and the counts of the run:
 `vocabulary_protected_terms` per document and its `_total` with a vocabulary, `lindat_degenerate_replies` per
 document and its `_total` with LINDAT, and, with an XSD, `xsd_validation` (`valid`, `invalid` doc ids, `strict`).
 The service's `paradataRecord.config` has the same keys, built by the same functions (`main.build_run_config`,
 `main.run_outcome_config`). No path and no file name of the run is in `config` (atrium-project#84 decision 1(c)):
-the records are the run's `inputs`/`outputs` by distribution name (`metadata` in, `metadata-en` out), and the
-vocabulary, a local XSD and the command line's field list (`--xpaths`) are `inputs` entries by file name and SHA-512,
-`stored: false` (decision 2; the vocabulary was fingerprinted by SHA-256 in `config` before). The command line also
+the records are the run's `inputs`/`outputs` by distribution name (`metadata` in, `metadata-en` out). The
+vocabulary, a local XSD and the command line's field list (`--xpaths`) are `parameters` by file name and SHA-512:
+`vocabulary`, `xsd` and `xpaths_file`, each `{"name", "sha512"}`. They shaped the translation but are no
+distribution, so the stored `paradata/metadata-en` reads `metadata` alone (atrium-project#84 Q23; `inputs` entries
+before 2.1.0-beta, and a SHA-256 in `config` before 2.0.0-beta). The command line also
 names each `<doc>_log.csv` it writes as an `outputs` entry the same way, by name and SHA-512 only: no row of a log
 enters the paradata, and the service, whose record is `paradata/metadata-en`, names none. `xsd_url` holds an XSD
 given as a URL, a setting; it is empty for a local one. The service's `/info` still reports the vocabulary's SHA-256.
@@ -109,7 +112,8 @@ Abridged, from a metadata run with LINDAT and the vocabulary:
 ```
 
 The records committed in `data_samples/in-place_translated_files/xml/paradata/` and
-`data_samples/in-place_translated_files/alto/paradata/` are paradata 3.0, as a run of this version writes them.
+`data_samples/in-place_translated_files/alto/paradata/` are paradata 3.0 as v2.0.1-beta wrote them: they name the
+vocabulary and the field list as input entries, which this version records as parameters.
 
 ## The record schema
 
