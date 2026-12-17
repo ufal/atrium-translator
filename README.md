@@ -109,7 +109,9 @@ fails: no translation with a field left in the source language is returned. Deta
 
 In the AMČR pilot the translator is a record-level job, run on archiving: it turns an AMČR record's `metadata`
 distribution into `metadata-en`, with the field list AMČR sends. It is not a step of the document pipeline, and it
-writes nothing into the document record. Until the terms of LINDAT's services are settled
+writes nothing into the document record. Its backend for the pilot, the `ct2` model run inside it or LINDAT, is chosen
+when metadata translation joins the pilot ([atrium-project#77](https://github.com/ufal/atrium-project/issues/77),
+17 December). Until the terms of LINDAT's services are settled
 ([atrium-project#78](https://github.com/ufal/atrium-project/issues/78)), AMČR does not publish outputs made through
 them: the linguistic layer, the entities, the TEITOK file and the English metadata. The whole workflow: the
 [hub's workflow page](https://ufal.github.io/atrium-project/workflows/translator/).

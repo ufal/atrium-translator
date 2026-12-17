@@ -47,6 +47,9 @@ atrium-translator/
 ├── atrium_rocrate.py          # RO-Crate (JSON-LD) export of document records; the service's CreateAction
 ├── atrium_limits.py           # the limits contract: declaration, parsing, /info report (atrium-project#53)
 ├── atrium_openapi.py          # OpenAPI export, digest and compatibility check
+├── atrium_page_selection.py   # the pages page-classification reads (not used here)
+├── atrium_assemble.py         # the pipeline's assemble step for a mixed PDF, imported by AMČR's worker (not used here)
+├── container_entrypoint.py    # the batch image's entry point
 ├── para_licenses.py           # the licences of the components a run used, normalised
 ├── check_version.py           # release gate: tag == CITATION.cff == para_config.txt
 │

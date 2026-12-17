@@ -1455,3 +1455,18 @@ Documentation only; no code, test or configuration change.
   an "unidentified" ATR run (aiscr-docs-pipeline#13).
 * **Release row:** `CONTRIBUTING.md`'s `v2.1.0-beta` row names the docproc 1.1 and ATR work.
 * **Not pushed;** the hub pins move with the copies once the hub commit exists.
+
+## 2026-12-16 — #89 merged: the spec re-exported for the re-vendored record schema
+
+* **Merged** into `test` and `master` at 19:48 (`883a801`): `service/openapi.json` re-exported for #121's record schema;
+  every check green.
+
+## 2026-12-17 — the round `test-schema-adapt`: the re-vendor; the pilot's backend later
+
+* **Re-vendored:** `atrium_assemble.py` and `tests/test_atrium_assemble.py`, the pipeline's assemble step that AMČR's
+  worker imports (ARUP-CAS/aiscr-docs-pipeline#13), registered in `ruff.toml`. Not used by this tool; the test's
+  schema check is not defined here (no docproc schema), so no skip is added. The pins move with
+  `scripts/pin_hub_reusables.py` once the hub's pull request merges and `v1` moves.
+* **Docs:** the README says the pilot's backend is chosen when metadata translation joins it (atrium-project#77,
+  12-17); the development tree lists the vendored files.
+* **Not pushed.**

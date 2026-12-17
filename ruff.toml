@@ -93,4 +93,6 @@ exclude = [
     "tests/test_openapi_contract.py",
     "container_entrypoint.py",
     "tests/test_container_entrypoint_shared.py",
+    "atrium_assemble.py",
+    "tests/test_atrium_assemble.py",
 ]
