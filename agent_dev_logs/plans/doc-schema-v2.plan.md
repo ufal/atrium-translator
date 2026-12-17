@@ -247,6 +247,13 @@ atrium-project#84 round 8 (comment 3's update): `forms` gone, decode verdicts ap
 - `atrium_paradata.py`: byte-identical to the hub's canonical module with `ParadataLogger.file_stem`; two runs in one
   second wrote one paradata file before. The hub-ref pin moves after the hub's PR merges.
 
+## Status — 12-17: the backend chosen later; the re-vendor
+
+- **atrium-project#77 (motyc, 12-17):** when metadata translation joins the pilot, ARÚP chooses between the `ct2`
+  backend and LINDAT, whose terms are open in atrium-project#78. The README says so.
+- **Re-vendored:** `atrium_assemble.py` and its test (aiscr-docs-pipeline#13), with the `ruff.toml` lines;
+  `docs/development.md`'s tree lists it with `atrium_page_selection.py` and `container_entrypoint.py`.
+
 ## Depends on
 
 _(11-19: the hub tasks are on `test`; still open: aiscr-webamcr#3570's list, atrium-project#78.)_
